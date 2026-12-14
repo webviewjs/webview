@@ -787,8 +787,20 @@ pub struct Application {
 #[napi]
 impl Application {
   #[napi(constructor)]
-  pub fn new(env: Env, _options: Option<ApplicationOptions>) -> Result<Self> {
-    let event_loop = EventLoop::new();
+  pub fn new(env: Env, options: Option<ApplicationOptions>) -> Result<Self> {
+    #[allow(unused_mut)]
+    let mut event_loop = EventLoop::new();
+
+    #[cfg(target_os = "macos")]
+    if let Some(ignore) = options
+      .as_ref()
+      .and_then(|o| o.activate_ignoring_other_apps)
+    {
+      use tao::platform::macos::EventLoopExtMacOS;
+      event_loop.set_activate_ignoring_other_apps(ignore);
+    }
+    #[cfg(not(target_os = "macos"))]
+    let _ = options;
 
     // Nothing here ever consumes a tao DeviceEvent (the pump closure drops
     // them), so leaving raw input registered is pure cost - on Windows it

@@ -206,6 +206,8 @@ impl Default for WebviewOptions {
       use_https_scheme: Some(false),
       enable_drag_region_helpers: Some(true),
       native_file_drop: Some(false),
+      accept_first_mouse: None,
+      focused: None,
     }
   }
 }
@@ -358,6 +360,14 @@ impl JsWebview {
 
     if let Some(transparent) = options.transparent {
       webview = webview.with_transparent(transparent);
+    }
+
+    if let Some(accept) = options.accept_first_mouse {
+      webview = webview.with_accept_first_mouse(accept);
+    }
+
+    if let Some(focused) = options.focused {
+      webview = webview.with_focused(focused);
     }
 
     if let Some(autoplay) = options.autoplay {

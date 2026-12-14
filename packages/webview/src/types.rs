@@ -222,6 +222,9 @@ pub struct ApplicationOptions {
   pub control_flow: Option<JsControlFlow>,
   pub wait_time: Option<i32>,
   pub exit_code: Option<i32>,
+  /// macOS: whether the application activates itself, taking focus from the frontmost application, when the event
+  /// loop starts (default: true). Set to false for windows that should appear without stealing focus.
+  pub activate_ignoring_other_apps: Option<bool>,
 }
 
 #[napi(object)]
@@ -367,6 +370,9 @@ pub struct BrowserWindowOptions {
   pub macos_fullsize_content_view: Option<bool>,
   pub macos_disallow_hidpi: Option<bool>,
   pub macos_has_shadow: Option<bool>,
+  /// macOS: the window level (`NSWindowLevel`), e.g. 3 for floating or 25 for the status bar level. Applied after
+  /// `alwaysOnTop`.
+  pub macos_window_level: Option<i32>,
   pub macos_tabbing_identifier: Option<String>,
   pub ios_scale_factor: Option<f64>,
   pub ios_valid_orientations: Option<IosValidOrientations>,
@@ -573,4 +579,10 @@ pub struct WebviewOptions {
   pub enable_drag_region_helpers: Option<bool>,
   /// Whether to receive native file drag-and-drop events on this webview (default: false).
   pub native_file_drop: Option<bool>,
+  /// macOS: whether a click on an inactive window also reaches the page, instead of only activating the window
+  /// (default: false).
+  pub accept_first_mouse: Option<bool>,
+  /// Windows / Linux: whether the webview takes keyboard focus when it is created (default: true). With `focused:
+  /// false` on the window as well, the window appears without taking focus.
+  pub focused: Option<bool>,
 }

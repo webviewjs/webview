@@ -63,6 +63,13 @@ test('native webview events reach listeners on the returned webview instance', (
   ]);
 });
 
+test('createWebview forwards the macOS first-click and creation focus options', () => {
+  const win = new Application().createBrowserWindow();
+  const view = win.createWebview({ acceptFirstMouse: true, focused: false });
+
+  expect(native.webview(view).createArgs[0]).toEqual({ acceptFirstMouse: true, focused: false });
+});
+
 test('native file drag events preserve paths and webview-relative position', () => {
   const win = new Application().createBrowserWindow();
   const view = win.createWebview({ nativeFileDrop: true });

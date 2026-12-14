@@ -14,12 +14,13 @@ import {
   type WebviewScriptThreadsafeFunction,
 } from '../../dist/index';
 
-const app = new Application({ waitTime: 5 });
+const app = new Application({ waitTime: 5, activateIgnoringOtherApps: false });
 const window: BrowserWindow = app.createBrowserWindow({
   title: 'typed window',
   width: 800,
   height: 600,
   macosTitlebarTransparent: true,
+  macosWindowLevel: 25,
   windowsDragAndDrop: false,
 });
 const context: WebContext = app.createWebContext({ dataDirectory: './profile' });
@@ -30,6 +31,8 @@ const view: Webview = window.createWebview({
   navigationHandler: (url) => url.startsWith('app://'),
   newWindowHandler: (event: WebviewNewWindowEvent) => event.target === 'new-window',
   nativeFileDrop: true,
+  acceptFirstMouse: true,
+  focused: false,
 });
 const tray: TrayIcon = app.createTrayIcon({ title: 'WebviewJS', tooltip: 'Open' });
 const notification = new Notification('Ready', {
@@ -88,6 +91,9 @@ app.createBrowserWindow({ windowsSystemBackdrop: true });
 window.createWebview({ webContext: app });
 // @ts-expect-error nativeFileDrop is boolean
 window.createWebview({ nativeFileDrop: 'yes' });
+window.setMacosWindowLevel(25);
+// @ts-expect-error macOS window levels are numbers
+app.createBrowserWindow({ macosWindowLevel: 'status' });
 view.on('drag-enter', (event) => {
   const path: string | undefined = event.paths?.[0];
   const x: number | undefined = event.position?.x;

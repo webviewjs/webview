@@ -64,6 +64,19 @@ impl CloseRequestState {
 
 pub(crate) type WindowCloseState = Rc<CloseRequestState>;
 
+#[cfg(target_os = "macos")]
+fn set_macos_window_level(window: &Window, level: i32) {
+  use tao::platform::macos::WindowExtMacOS;
+  let ns_window = window.ns_window() as *const objc2_app_kit::NSWindow;
+  // SAFETY: tao owns the NSWindow for the lifetime of `window`, and this runs on the main thread.
+  if let Some(ns_window) = unsafe { ns_window.as_ref() } {
+    #[allow(unused_unsafe)]
+    unsafe {
+      ns_window.setLevel(level as isize)
+    };
+  }
+}
+
 #[cfg(target_os = "windows")]
 use tao::platform::windows::WindowExtWindows;
 
@@ -139,6 +152,7 @@ impl Default for BrowserWindowOptions {
       macos_fullsize_content_view: None,
       macos_disallow_hidpi: None,
       macos_has_shadow: None,
+      macos_window_level: None,
       macos_tabbing_identifier: None,
       ios_scale_factor: None,
       ios_valid_orientations: None,
@@ -363,6 +377,11 @@ impl BrowserWindow {
         format!("Failed to create window: {}", e),
       )
     })?;
+
+    #[cfg(target_os = "macos")]
+    if let Some(level) = options.macos_window_level {
+      set_macos_window_level(&window, level);
+    }
 
     let mut hasher = DefaultHasher::new();
     window.id().hash(&mut hasher);
@@ -1221,6 +1240,15 @@ impl BrowserWindow {
   #[napi]
   pub fn set_always_on_top(&self, enabled: bool) {
     self.window().set_always_on_top(enabled);
+  }
+
+  #[napi]
+  /// macOS: sets the window level (`NSWindowLevel`), e.g. 25 for the status bar level. Does nothing elsewhere.
+  pub fn set_macos_window_level(&self, level: i32) {
+    #[cfg(target_os = "macos")]
+    set_macos_window_level(&self.window(), level);
+    #[cfg(not(target_os = "macos"))]
+    let _ = level;
   }
 
   #[napi]

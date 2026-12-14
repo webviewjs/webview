@@ -553,6 +553,7 @@ const browserWindowMethods = [
   'setContentProtection',
   'setAlwaysOnTop',
   'setAlwaysOnBottom',
+  'setMacosWindowLevel',
   'setDecorations',
   'setFullscreen',
   'close',
