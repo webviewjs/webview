@@ -13,7 +13,7 @@ const app = new Application();
 new Application(options?: ApplicationOptions)
 ```
 
-`ApplicationOptions` is accepted but currently unused; pass `null` or omit it.
+`controlFlow`, `waitTime`, and `exitCode` do not configure the event pump. On macOS, set `activateIgnoringOtherApps: false` to prevent the application from activating itself and taking focus from the frontmost application when the event loop starts. It defaults to `true` and has no effect on other platforms.
 
 ## Methods
 
