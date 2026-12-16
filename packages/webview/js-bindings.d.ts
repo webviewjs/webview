@@ -115,6 +115,8 @@ export declare class BrowserWindow {
   getMonitorFromPoint(x: number, y: number): Monitor | null
   setContentProtection(enabled: boolean): void
   setAlwaysOnTop(enabled: boolean): void
+  /** macOS: sets the window level (`NSWindowLevel`), e.g. 25 for the status bar level. Does nothing elsewhere. */
+  setMacosWindowLevel(level: number): void
   setAlwaysOnBottom(enabled: boolean): void
   setDecorations(enabled: boolean): void
   get fullscreen(): FullscreenType | null
@@ -273,6 +275,11 @@ export interface ApplicationOptions {
   controlFlow?: ControlFlow
   waitTime?: number
   exitCode?: number
+  /**
+   * macOS: whether the application activates itself, taking focus from the frontmost application, when the event
+   * loop starts (default: true). Set to false for windows that should appear without stealing focus.
+   */
+  activateIgnoringOtherApps?: boolean
 }
 
 export interface ApplicationRunOptions {
@@ -322,6 +329,11 @@ export interface BrowserWindowOptions {
   macosFullsizeContentView?: boolean
   macosDisallowHidpi?: boolean
   macosHasShadow?: boolean
+  /**
+   * macOS: the window level (`NSWindowLevel`), e.g. 3 for floating or 25 for the status bar level. Applied after
+   * `alwaysOnTop`.
+   */
+  macosWindowLevel?: number
   macosTabbingIdentifier?: string
   iosScaleFactor?: number
   iosValidOrientations?: IosValidOrientations
@@ -706,6 +718,16 @@ export interface WebviewOptions {
   enableDragRegionHelpers?: boolean
   /** Whether to receive native file drag-and-drop events on this webview (default: false). */
   nativeFileDrop?: boolean
+  /**
+   * macOS: whether a click on an inactive window also reaches the page, instead of only activating the window
+   * (default: false).
+   */
+  acceptFirstMouse?: boolean
+  /**
+   * Windows / Linux: whether the webview takes keyboard focus when it is created (default: true). With `focused:
+   * false` on the window as well, the window appears without taking focus.
+   */
+  focused?: boolean
 }
 
 export type WebviewScriptThreadsafeFunction =

@@ -34,10 +34,14 @@ interface WebviewOptions {
   newWindowHandler?: (event: WebviewNewWindowEvent) => boolean;
   enableDragRegionHelpers?: boolean; // default true; drag regions and window.webviewjs
   nativeFileDrop?: boolean; // default false; receive native file and directory drops
+  acceptFirstMouse?: boolean; // macOS, default false
+  focused?: boolean; // Windows and Linux, default true
 }
 ```
 
 Choose one initial `url` or `html` source. For a top-level webview, omit its bounds so it fills the window. When `child: true`, `x`, `y`, `width`, and `height` describe a rectangle relative to the parent window in logical pixels. See [Loading application content](../guides/loading-content).
+
+On macOS, `acceptFirstMouse: true` lets the first click on an inactive window reach the page instead of only activating the window. On Windows and Linux, `focused: false` keeps the webview from taking keyboard focus when it is created; together with the window's own `focused: false`, the window appears without taking focus from the application in front.
 
 `preload` is an initialization script run before page scripts. `webContext` shares browser data with other webviews. `incognito` requests a private webview context. See [WebContext](./web-context) and [Cookies and storage](../guides/cookies-and-storage).
 

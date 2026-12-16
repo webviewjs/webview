@@ -54,6 +54,7 @@ interface BrowserWindowOptions {
   macosDisallowHidpi?: boolean;
   macosHasShadow?: boolean;
   macosTabbingIdentifier?: string;
+  macosWindowLevel?: number;
   visibleOnAllWorkspaces?: boolean;
 
   // iOS options
@@ -98,8 +99,11 @@ macosFullsizeContentView?: boolean;
 macosDisallowHidpi?: boolean;
 macosHasShadow?: boolean;
 macosTabbingIdentifier?: string;
+macosWindowLevel?: number;
 visibleOnAllWorkspaces?: boolean;
 ```
+
+`macosWindowLevel` sets the window's `NSWindowLevel` after `alwaysOnTop` is applied, for example `25` for the status bar level, so that a small always-on-top window stays above other applications' floating windows. `win.setMacosWindowLevel(level)` changes it later. Both have no effect on other platforms.
 
 ### iOS creation options
 
@@ -158,6 +162,7 @@ win.setMinimized(minimized: boolean): void
 win.setDecorations(decorated: boolean): void
 win.setAlwaysOnTop(enabled: boolean): void
 win.setAlwaysOnBottom(enabled: boolean): void
+win.setMacosWindowLevel(level: number): void // macOS
 win.setContentProtection(enabled: boolean): void
 win.requestRedraw(): void
 ```

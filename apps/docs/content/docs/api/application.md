@@ -20,7 +20,7 @@ app.run();
 new Application(options?: ApplicationOptions | null)
 ```
 
-`ApplicationOptions` is retained for compatibility and currently ignored. Its fields are `controlFlow`, `waitTime`, and `exitCode`; they do not configure the current non-blocking pump.
+`ApplicationOptions` is mostly retained for compatibility: `controlFlow`, `waitTime`, and `exitCode` do not configure the current non-blocking pump. On macOS, `activateIgnoringOtherApps: false` keeps the application from activating itself, and taking focus from the frontmost application, when the event loop starts; it defaults to `true` and has no effect on other platforms.
 
 ## Event loop and readiness
 
