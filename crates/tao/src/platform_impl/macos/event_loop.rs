@@ -12,6 +12,7 @@ use std::{
   panic::{catch_unwind, resume_unwind, RefUnwindSafe, UnwindSafe},
   process, ptr,
   rc::{Rc, Weak},
+  time::Duration,
 };
 
 use crate::platform::macos::PumpStatus;
@@ -250,6 +251,17 @@ impl<T> EventLoop<T> {
   where
     F: FnMut(Event<'_, T>, &RootWindowTarget<T>, &mut ControlFlow),
   {
+    self.pump_events_with_timeout(Some(Duration::ZERO), callback)
+  }
+
+  pub fn pump_events_with_timeout<F>(
+    &mut self,
+    timeout: Option<Duration>,
+    callback: F,
+  ) -> PumpStatus
+  where
+    F: FnMut(Event<'_, T>, &RootWindowTarget<T>, &mut ControlFlow),
+  {
     // This follows the same callback-lifetime strategy as run_return().
     let callback = unsafe {
       mem::transmute::<
@@ -273,8 +285,9 @@ impl<T> EventLoop<T> {
 
       // Prepare the winit-style pump state machine.
       // First pump: run until applicationDidFinishLaunching completes.
-      // Later pumps: run until redraw or just before AppKit waits.
-      AppState::prepare_pump();
+      // Later pumps without a timeout: run until redraw or just before AppKit waits.
+      // Later pumps with a timeout: dispatch and sleep until the handler polls or time runs out.
+      AppState::prepare_pump(timeout);
 
       app.run();
 

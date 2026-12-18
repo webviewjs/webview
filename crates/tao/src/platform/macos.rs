@@ -4,7 +4,7 @@
 
 #![cfg(target_os = "macos")]
 
-use std::os::raw::c_void;
+use std::{os::raw::c_void, time::Duration};
 
 use crate::{
   dpi::{LogicalSize, Position},
@@ -187,6 +187,25 @@ pub trait EventLoopExtPumpEvents {
   fn pump_events<F>(&mut self, event_handler: F) -> PumpStatus
   where
     F: FnMut(Event<'_, Self::UserEvent>, &EventLoopWindowTarget<Self::UserEvent>, &mut ControlFlow);
+
+  /// Dispatches events and sleeps in the main run loop whenever it is idle, until the handler
+  /// selects [`ControlFlow::Poll`], the timeout passes, or the application exits.
+  ///
+  /// The handler's control flow is checked each time the run loop is about to sleep, after
+  /// `MainEventsCleared` and `RedrawEventsCleared`. [`ControlFlow::WaitUntil`] shortens the sleep
+  /// without ending the pump. `None` waits without a deadline. `Some(Duration::ZERO)` behaves
+  /// like [`pump_events`](Self::pump_events) and never sleeps.
+  ///
+  /// An embedding event loop can end the wait with a `CFRunLoopSource` on the main run loop
+  /// whose callout records that work is pending, so that the handler selects `Poll` at the next
+  /// idle boundary.
+  fn pump_events_with_timeout<F>(
+    &mut self,
+    timeout: Option<Duration>,
+    event_handler: F,
+  ) -> PumpStatus
+  where
+    F: FnMut(Event<'_, Self::UserEvent>, &EventLoopWindowTarget<Self::UserEvent>, &mut ControlFlow);
 }
 
 impl<T> EventLoopExtPumpEvents for EventLoop<T> {
@@ -197,6 +216,19 @@ impl<T> EventLoopExtPumpEvents for EventLoop<T> {
     F: FnMut(Event<'_, Self::UserEvent>, &EventLoopWindowTarget<Self::UserEvent>, &mut ControlFlow),
   {
     self.event_loop.pump_events(event_handler)
+  }
+
+  fn pump_events_with_timeout<F>(
+    &mut self,
+    timeout: Option<Duration>,
+    event_handler: F,
+  ) -> PumpStatus
+  where
+    F: FnMut(Event<'_, Self::UserEvent>, &EventLoopWindowTarget<Self::UserEvent>, &mut ControlFlow),
+  {
+    self
+      .event_loop
+      .pump_events_with_timeout(timeout, event_handler)
   }
 }
 

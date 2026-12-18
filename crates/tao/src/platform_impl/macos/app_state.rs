@@ -13,7 +13,7 @@ use std::{
     atomic::{AtomicBool, Ordering},
     Mutex, MutexGuard,
   },
-  time::Instant,
+  time::{Duration, Instant},
 };
 
 use objc2_app_kit::{NSApp, NSApplication, NSApplicationActivationPolicy, NSWindow};
@@ -119,6 +119,48 @@ impl<T> EventHandler for EventLoopHandler<T> {
   }
 }
 
+/// How long a pump may sleep once it reaches an idle run loop boundary.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+enum PumpWait {
+  /// Not inside a waiting pump; the waker follows the control flow alone.
+  #[default]
+  Disabled,
+  /// Sleep until the handler selects `ControlFlow::Poll`.
+  Indefinite,
+  /// Sleep until the handler selects `ControlFlow::Poll` or the deadline passes.
+  Until(Instant),
+}
+
+/// What a waiting pump does when the run loop is about to sleep.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum PumpIdleAction {
+  /// Stop the application and return from the pump.
+  Return,
+  /// Sleep until the given time, or until a native event without one.
+  Sleep(Option<Instant>),
+}
+
+impl PumpWait {
+  /// Decides whether a waiting pump returns at an idle boundary, or how long it sleeps.
+  /// Returns `None` outside a waiting pump.
+  fn idle_action(self, control_flow: ControlFlow, now: Instant) -> Option<PumpIdleAction> {
+    let deadline = match self {
+      PumpWait::Disabled => return None,
+      PumpWait::Indefinite => None,
+      PumpWait::Until(deadline) if now >= deadline => return Some(PumpIdleAction::Return),
+      PumpWait::Until(deadline) => Some(deadline),
+    };
+    let action = match control_flow {
+      ControlFlow::Poll | ControlFlow::ExitWithCode(_) => PumpIdleAction::Return,
+      ControlFlow::Wait => PumpIdleAction::Sleep(deadline),
+      ControlFlow::WaitUntil(requested) => PumpIdleAction::Sleep(Some(
+        deadline.map_or(requested, |deadline| deadline.min(requested)),
+      )),
+    };
+    Some(action)
+  }
+}
+
 #[derive(Default)]
 struct Handler {
   ready: AtomicBool,
@@ -136,6 +178,7 @@ struct Handler {
   stop_on_redraw: AtomicBool,
   // A pump must pass one idle boundary so AppKit sources can run before it returns.
   skip_before_wait_once: AtomicBool,
+  pump_wait: Mutex<PumpWait>,
 }
 
 unsafe impl Send for Handler {}
@@ -264,18 +307,32 @@ impl Handler {
     }
   }
 
-  fn prepare_pump(&self) {
+  fn prepare_pump(&self, timeout: Option<Duration>) {
     self.stop_on_launch.store(false, Ordering::Release);
     self.stop_before_wait.store(false, Ordering::Release);
     self.stop_after_wait.store(false, Ordering::Release);
     self.stop_on_redraw.store(false, Ordering::Release);
 
-    if self.is_ready() {
-      self.stop_before_wait.store(true, Ordering::Release);
-      self.skip_before_wait_once.store(true, Ordering::Release);
-      self.stop_on_redraw.store(true, Ordering::Release);
-    } else {
+    if !self.is_ready() {
       self.stop_on_launch.store(true, Ordering::Release);
+      return;
+    }
+
+    match timeout {
+      Some(timeout) if timeout.is_zero() => {
+        self.stop_before_wait.store(true, Ordering::Release);
+        self.skip_before_wait_once.store(true, Ordering::Release);
+        self.stop_on_redraw.store(true, Ordering::Release);
+      }
+      _ => {
+        // Keep dispatching and sleeping until `cleared` sees the handler ask for Poll or the
+        // deadline pass. Native activity that the handler ignores does not end the pump.
+        let deadline = timeout.and_then(|timeout| Instant::now().checked_add(timeout));
+        *self.pump_wait.lock().unwrap() = match deadline {
+          Some(deadline) => PumpWait::Until(deadline),
+          None => PumpWait::Indefinite,
+        };
+      }
     }
   }
 
@@ -285,6 +342,19 @@ impl Handler {
     self.stop_after_wait.store(false, Ordering::Release);
     self.stop_on_redraw.store(false, Ordering::Release);
     self.skip_before_wait_once.store(false, Ordering::Release);
+
+    let mut pump_wait = self.pump_wait.lock().unwrap();
+    if *pump_wait != PumpWait::Disabled {
+      *pump_wait = PumpWait::Disabled;
+      // A waiting pump arms the waker without the change tracking in `cleared`. Leave the waker
+      // stopped and the previous flow at Wait, so a later run re-arms it for any other flow.
+      self.waker().stop();
+      *self.control_flow_prev.lock().unwrap() = ControlFlow::Wait;
+    }
+  }
+
+  fn pump_wait(&self) -> PumpWait {
+    *self.pump_wait.lock().unwrap()
   }
 
   fn take_stop_on_launch(&self) -> bool {
@@ -317,8 +387,8 @@ impl AppState {
     }));
   }
 
-  pub fn prepare_pump() {
-    HANDLER.prepare_pump();
+  pub fn prepare_pump(timeout: Option<Duration>) {
+    HANDLER.prepare_pump(timeout);
   }
 
   pub fn clear_pump_state() {
@@ -508,10 +578,26 @@ impl AppState {
       HANDLER.take_stop_before_wait()
     };
 
-    if should_exit || should_stop_before_wait {
+    let pump_action = HANDLER
+      .pump_wait()
+      .idle_action(HANDLER.get_old_and_new_control_flow().1, Instant::now());
+
+    if should_exit || should_stop_before_wait || pump_action == Some(PumpIdleAction::Return) {
       stop_app_immediately();
     }
     HANDLER.update_start_time();
+    match pump_action {
+      Some(PumpIdleAction::Return) => return,
+      Some(PumpIdleAction::Sleep(Some(deadline))) => {
+        HANDLER.waker().start_at(deadline);
+        return;
+      }
+      Some(PumpIdleAction::Sleep(None)) => {
+        HANDLER.waker().stop();
+        return;
+      }
+      None => (),
+    }
     match HANDLER.get_old_and_new_control_flow() {
       (ControlFlow::ExitWithCode(_), _) | (_, ControlFlow::ExitWithCode(_)) => (),
       (old, new) if old == new => (),
@@ -573,5 +659,76 @@ fn apply_activation_policy(app_delegate: &AppDelegate) {
       ActivationPolicy::Accessory => NSApplicationActivationPolicy::Accessory,
       ActivationPolicy::Prohibited => NSApplicationActivationPolicy::Prohibited,
     });
+  }
+}
+
+#[cfg(test)]
+mod tests {
+  use super::{ControlFlow, PumpIdleAction, PumpWait};
+  use std::time::{Duration, Instant};
+
+  #[test]
+  fn pumps_without_a_wait_leave_the_waker_to_the_control_flow() {
+    let now = Instant::now();
+    assert_eq!(PumpWait::Disabled.idle_action(ControlFlow::Wait, now), None);
+    assert_eq!(PumpWait::Disabled.idle_action(ControlFlow::Poll, now), None);
+  }
+
+  #[test]
+  fn waiting_pumps_return_when_the_handler_polls_or_exits() {
+    let now = Instant::now();
+    let later = now + Duration::from_secs(1);
+    for wait in [PumpWait::Indefinite, PumpWait::Until(later)] {
+      assert_eq!(
+        wait.idle_action(ControlFlow::Poll, now),
+        Some(PumpIdleAction::Return)
+      );
+      assert_eq!(
+        wait.idle_action(ControlFlow::ExitWithCode(0), now),
+        Some(PumpIdleAction::Return)
+      );
+    }
+  }
+
+  #[test]
+  fn waiting_pumps_sleep_until_the_earlier_of_deadline_and_requested_time() {
+    let now = Instant::now();
+    let soon = now + Duration::from_millis(10);
+    let later = now + Duration::from_secs(1);
+
+    assert_eq!(
+      PumpWait::Indefinite.idle_action(ControlFlow::Wait, now),
+      Some(PumpIdleAction::Sleep(None))
+    );
+    assert_eq!(
+      PumpWait::Until(later).idle_action(ControlFlow::Wait, now),
+      Some(PumpIdleAction::Sleep(Some(later)))
+    );
+    assert_eq!(
+      PumpWait::Indefinite.idle_action(ControlFlow::WaitUntil(soon), now),
+      Some(PumpIdleAction::Sleep(Some(soon)))
+    );
+    assert_eq!(
+      PumpWait::Until(later).idle_action(ControlFlow::WaitUntil(soon), now),
+      Some(PumpIdleAction::Sleep(Some(soon)))
+    );
+    assert_eq!(
+      PumpWait::Until(soon).idle_action(ControlFlow::WaitUntil(later), now),
+      Some(PumpIdleAction::Sleep(Some(soon)))
+    );
+  }
+
+  #[test]
+  fn waiting_pumps_return_once_their_deadline_passes() {
+    let now = Instant::now();
+    let earlier = now - Duration::from_millis(1);
+    assert_eq!(
+      PumpWait::Until(earlier).idle_action(ControlFlow::Wait, now),
+      Some(PumpIdleAction::Return)
+    );
+    assert_eq!(
+      PumpWait::Until(now).idle_action(ControlFlow::Wait, now),
+      Some(PumpIdleAction::Return)
+    );
   }
 }
