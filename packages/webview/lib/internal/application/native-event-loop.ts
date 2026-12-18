@@ -1,4 +1,4 @@
-import { NodeEventLoop } from '../../../js-bindings';
+import { _NodeEventLoop as NodeEventLoop } from '../../../js-bindings';
 import type { NativeEventLoop } from './event-loop';
 import { hostsLibuvLoop } from './host-runtime';
 

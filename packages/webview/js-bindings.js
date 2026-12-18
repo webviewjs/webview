@@ -587,11 +587,12 @@ if (!nativeBinding) {
 }
 
 module.exports = nativeBinding
+module.exports._NodeEventLoop = nativeBinding._NodeEventLoop
+module.exports.NodeEventLoop = nativeBinding.NodeEventLoop
 module.exports.Application = nativeBinding.Application
 module.exports.BrowserWindow = nativeBinding.BrowserWindow
 module.exports.NativeNotification = nativeBinding.NativeNotification
 module.exports.JsNotification = nativeBinding.JsNotification
-module.exports.NodeEventLoop = nativeBinding.NodeEventLoop
 module.exports.TrayIcon = nativeBinding.TrayIcon
 module.exports.JsTrayIcon = nativeBinding.JsTrayIcon
 module.exports.WebContext = nativeBinding.WebContext

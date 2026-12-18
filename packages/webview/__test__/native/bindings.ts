@@ -253,7 +253,7 @@ class NodeEventLoop {
   }
 
   constructor() {
-    throw new Error('NodeEventLoop must not be constructed when the runtime has no libuv loop');
+    throw new Error('_NodeEventLoop must not be constructed when the runtime has no libuv loop');
   }
 }
 
@@ -739,7 +739,7 @@ const prototypeBaseline = Object.freeze({
 
 export {
   Application,
-  NodeEventLoop,
+  NodeEventLoop as _NodeEventLoop,
   BrowserWindow,
   Webview,
   WebContext,

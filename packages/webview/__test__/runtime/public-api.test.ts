@@ -46,6 +46,12 @@ test('public class aliases remain the fake binding runtime classes', () => {
   expect(api.VERSION).toBe(binding.VERSION);
 });
 
+test('the native event loop integration is not exported', () => {
+  expect(binding._NodeEventLoop).toBeFunction();
+  expect(Object.keys(api)).not.toContain('NodeEventLoop');
+  expect(Object.keys(api)).not.toContain('_NodeEventLoop');
+});
+
 test('only intended native prototype methods are augmented or replaced', () => {
   const commonEvents = [
     'addListener',

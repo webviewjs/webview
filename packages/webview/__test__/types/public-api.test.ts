@@ -13,6 +13,7 @@ import {
   type WebviewNewWindowEvent,
   type WebviewScriptThreadsafeFunction,
 } from '../../dist/index';
+import * as publicApi from '../../dist/index';
 
 const app = new Application({ waitTime: 5, activateIgnoringOtherApps: false });
 const window: BrowserWindow = app.createBrowserWindow({
@@ -106,3 +107,8 @@ window.on('resize', (event) => {
 });
 // @ts-expect-error notification images accept only a path string or Buffer
 new Notification('Invalid', { image: new Uint8Array(1) });
+
+// @ts-expect-error the native event loop integration is internal
+void publicApi.NodeEventLoop;
+// @ts-expect-error the native event loop integration is internal
+void publicApi._NodeEventLoop;

@@ -54,7 +54,9 @@ pub(crate) fn clear_js_dispatch() {
 ///
 /// The callback receives the longest time in milliseconds the pump may sleep before libuv has
 /// work, or `Infinity` when only an external event can produce work.
-#[napi]
+///
+/// Internal to the JavaScript layer, which is why the exported name starts with an underscore.
+#[napi(js_name = "_NodeEventLoop")]
 pub struct NodeEventLoop {
   #[cfg(target_os = "macos")]
   integration: std::rc::Rc<platform::Integration>,
