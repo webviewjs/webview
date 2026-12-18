@@ -313,6 +313,12 @@ export interface ApplicationRunOptions {
   interval?: number
   /** Whether to keep the event loop alive. Defaults to true.  */
   ref?: boolean
+  /**
+   * How the pump is scheduled. `"auto"` (the default) runs it from Node.js's event loop where
+   * supported and falls back to the timer elsewhere. `"native"` requires that integration and
+   * throws without it. `"timer"` always polls on the timer. Read by the JavaScript layer.
+   */
+  eventLoop?: 'auto' | 'native' | 'timer'
 }
 
 /** Converting `{protocol}://localhost/abc` to `{http_or_https}://{protocol}.localhost/abc` */

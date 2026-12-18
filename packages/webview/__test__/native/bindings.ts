@@ -238,7 +238,7 @@ class Application {
     recordCall(this, 'runSync');
   }
 
-  run(options: { interval?: number; ref?: boolean } | null = null): void {
+  run(options: { interval?: number; ref?: boolean; eventLoop?: string } | null = null): void {
     recordCall(this, 'run', [options]);
   }
 }

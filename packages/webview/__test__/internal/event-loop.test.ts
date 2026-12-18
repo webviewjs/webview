@@ -186,3 +186,67 @@ test('event loop falls back to a timer without a waiting timeout when no integra
     jest.useRealTimers();
   }
 });
+
+test('eventLoop "timer" polls on a timer without opening the native integration', () => {
+  jest.useFakeTimers();
+  try {
+    let pumps = 0;
+    const native = fakeNativeLoop();
+    const loop = new ApplicationEventLoop(() => {
+      pumps += 1;
+      return true;
+    }, native.factory);
+
+    loop.start({ eventLoop: 'timer', interval: 5 });
+    jest.advanceTimersByTime(5);
+    loop.stop();
+
+    expect(native.calls).toEqual([]);
+    expect(pumps).toBe(1);
+    expect(jest.getTimerCount()).toBe(0);
+  } finally {
+    jest.useRealTimers();
+  }
+});
+
+test('eventLoop "native" opens the native integration when available', () => {
+  const native = fakeNativeLoop();
+  const loop = new ApplicationEventLoop(() => true, native.factory);
+
+  loop.start({ eventLoop: 'native' });
+
+  expect(native.calls).toEqual([['create', true]]);
+});
+
+test('eventLoop "native" throws and starts no timer when the integration is unavailable', () => {
+  jest.useFakeTimers();
+  try {
+    const withoutFactory = new ApplicationEventLoop(() => true);
+    const factoryReturnsNull = new ApplicationEventLoop(
+      () => true,
+      () => null,
+    );
+
+    expect(() => withoutFactory.start({ eventLoop: 'native' })).toThrow(
+      'Native event loop integration is not available',
+    );
+    expect(() => factoryReturnsNull.start({ eventLoop: 'native' })).toThrow(
+      'Native event loop integration is not available',
+    );
+    expect(jest.getTimerCount()).toBe(0);
+  } finally {
+    jest.useRealTimers();
+  }
+});
+
+test('unknown eventLoop values throw a TypeError, even while running', () => {
+  const native = fakeNativeLoop();
+  const loop = new ApplicationEventLoop(() => true, native.factory);
+
+  expect(() => loop.start({ eventLoop: 'fast' })).toThrow(TypeError);
+  expect(native.calls).toEqual([]);
+
+  loop.start();
+  expect(() => loop.start({ eventLoop: 42 })).toThrow(TypeError);
+  expect(native.calls).toEqual([['create', true]]);
+});

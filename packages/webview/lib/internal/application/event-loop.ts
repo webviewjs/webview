@@ -17,6 +17,21 @@ export type NativeEventLoopFactory = (
   keepAlive: boolean,
 ) => NativeEventLoop | null;
 
+/** How the event pump is scheduled. */
+type EventLoopMode = NonNullable<ApplicationRunOptions['eventLoop']>;
+
+const eventLoopModes: readonly string[] = ['auto', 'native', 'timer'] satisfies EventLoopMode[];
+
+function eventLoopModeFrom(value: unknown): EventLoopMode {
+  if (value === undefined) {
+    return 'auto';
+  }
+  if (typeof value !== 'string' || !eventLoopModes.includes(value)) {
+    throw new TypeError(`eventLoop must be "auto", "native" or "timer", received ${String(value)}`);
+  }
+  return value as EventLoopMode;
+}
+
 export class ApplicationEventLoop {
   /** Active interval timer, absent unless the loop runs on the polling fallback. */
   #timer?: NodeJS.Timeout;
@@ -46,21 +61,29 @@ export class ApplicationEventLoop {
   }
 
   /**
-   * Starts pumping unless the loop is already running. Uses the native integration when
-   * available; otherwise polls on a timer.
-   * @param options Poll interval for the timer fallback and whether the loop keeps the
-   * runtime alive.
+   * Starts pumping unless the loop is already running. In `auto` mode, uses the native
+   * integration when available and otherwise polls on a timer.
+   * @param options Scheduling mode, poll interval for the timer and whether the loop keeps
+   * the runtime alive.
+   * @throws TypeError when `eventLoop` is not a known mode.
+   * @throws Error when `eventLoop` is `native` and the integration is unavailable.
    */
   start(options: ApplicationRunOptions = {}): void {
+    const mode = eventLoopModeFrom(options.eventLoop);
     if (this.#timer !== undefined || this.#native !== undefined) {
       return;
     }
 
     const shouldRef = options.ref ?? true;
-    const native = this.#createNativeLoop?.((timeoutMs) => this.#pump(timeoutMs), shouldRef) ?? null;
-    if (native !== null) {
-      this.#native = native;
-      return;
+    if (mode !== 'timer') {
+      const native = this.#createNativeLoop?.((timeoutMs) => this.#pump(timeoutMs), shouldRef) ?? null;
+      if (native !== null) {
+        this.#native = native;
+        return;
+      }
+      if (mode === 'native') {
+        throw new Error('Native event loop integration is not available on this platform or runtime');
+      }
     }
 
     const interval = options.interval ?? 16;

@@ -18,6 +18,12 @@ How the pump is scheduled depends on the runtime and platform:
 app.run({ interval: 16 }); // timer fallback: about 60 event-pump calls per second
 ```
 
+The `eventLoop` option overrides that choice. The default, `'auto'`, behaves as described above. `'native'` requires the Node.js integration and throws where it is unavailable. `'timer'` always uses the timer, even on macOS under Node.js:
+
+```js
+await app.whenReady({ eventLoop: 'timer', interval: 8 });
+```
+
 The interval is a polling cadence for the timer fallback, not a frame-rate guarantee, and it is ignored when the pump runs from Node's event loop. `app.run({ ref: false })` lets the process exit when nothing else keeps it alive, like a timer with `unref()`. Calling `run()` while the pump is already running does not restart it or update its options. Deno added Node-style timer handles in 2.8; on earlier Deno 2 releases, leave `ref` at its default because the global timer returns a number. See [Deno's timer compatibility notes](https://docs.deno.com/runtime/fundamentals/node/#use-node-globals-like-process-and-buffer).
 
 `app.pumpEvents()` processes one non-blocking batch and returns `true` while the application is active, or `false` after shutdown. `run()` uses that result to stop pumping. Use `pumpEvents()` directly only if you are managing the cadence yourself.
@@ -41,7 +47,7 @@ app.pumpEvents();
 await ready;
 ```
 
-With `autoRun: false`, `interval` and `ref` are invalid options because the pump is not started.
+With `autoRun: false`, `interval`, `ref` and `eventLoop` are invalid options because the pump is not started.
 
 ## Blocking mode
 

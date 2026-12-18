@@ -13,8 +13,11 @@ declare module '../js-bindings' {
      * Starts pumping native application events. On macOS under Node.js the pump runs from
      * Node's event loop and sleeps until native or Node.js work arrives. Elsewhere it polls
      * on a timer. Calls made while the event pump is already running do nothing.
-     * @param options Polling interval in milliseconds for the timer (default `16`) and
-     * whether pumping keeps the process alive (default `true`).
+     * @param options `eventLoop` picks the scheduling: `"auto"` (default), `"native"` or
+     * `"timer"`. `interval` is the timer's polling interval in milliseconds (default `16`) and
+     * `ref` whether pumping keeps the process alive (default `true`).
+     * @throws TypeError when `eventLoop` is not a known mode.
+     * @throws Error when `eventLoop` is `"native"` and the integration is unavailable.
      */
     run(options?: ApplicationRunOptions | null): void;
     /** Stops pumping native application events. */
@@ -23,7 +26,7 @@ declare module '../js-bindings' {
      * Resolves when the native application is ready. By default, starts the
      * event pump while waiting.
      * @param options Set `autoRun: false` to wait without starting the event
-     * pump; `interval` and `ref` are only accepted when the pump is started.
+     * pump; `interval`, `ref` and `eventLoop` are only accepted when the pump is started.
      * @returns A promise that resolves when the native `ready` event is emitted.
      */
     whenReady(options?: ApplicationWhenReadyOptions): Promise<void>;

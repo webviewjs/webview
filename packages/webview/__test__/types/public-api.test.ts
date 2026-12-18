@@ -48,6 +48,10 @@ app.run({ interval: 16, ref: false });
 app.stop();
 void app.whenReady({ autoRun: false });
 void app.whenReady({ interval: 16, ref: true });
+void app.whenReady({ eventLoop: 'auto' });
+void app.whenReady({ eventLoop: 'native', ref: false });
+void app.whenReady({ eventLoop: 'timer', interval: 8 });
+app.run({ eventLoop: 'timer' });
 window.on('close', (event: BrowserWindowCloseEvent) => event.preventDefault());
 window.on('resize', (event) => event.width);
 window.registerProtocol('app', async (request) => new Response(await request.text()));
@@ -86,6 +90,10 @@ void notificationCallback;
 app.whenReady({ autoRun: false, interval: 1 });
 // @ts-expect-error autoRun:false cannot accept ref
 app.whenReady({ autoRun: false, ref: true });
+// @ts-expect-error autoRun:false cannot accept eventLoop
+app.whenReady({ autoRun: false, eventLoop: 'timer' });
+// @ts-expect-error eventLoop only accepts the known modes
+app.whenReady({ eventLoop: 'fast' });
 // @ts-expect-error unsupported native BrowserWindow option
 app.createBrowserWindow({ windowsSystemBackdrop: true });
 // @ts-expect-error webContext must be a native WebContext

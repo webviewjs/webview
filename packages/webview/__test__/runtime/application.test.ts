@@ -146,6 +146,27 @@ test('whenReady resolves asynchronously when already ready and supports manual p
     await manualReady;
     expect(() => manualApp.whenReady({ autoRun: false, interval: 10 })).toThrow(TypeError);
     expect(() => manualApp.whenReady({ autoRun: false, ref: false })).toThrow(TypeError);
+    expect(() => manualApp.whenReady({ autoRun: false, eventLoop: 'timer' })).toThrow(TypeError);
+  } finally {
+    jest.useRealTimers();
+  }
+});
+
+test('whenReady eventLoop picks the timer, rejects native under Bun and rejects unknown modes', () => {
+  jest.useFakeTimers();
+  try {
+    const timerApp = new Application();
+    void timerApp.whenReady({ eventLoop: 'timer', interval: 5 });
+    jest.advanceTimersByTime(5);
+    expect(calls(timerApp, 'pumpEvents').length).toBe(1);
+    timerApp.stop();
+
+    const nativeApp = new Application();
+    expect(() => nativeApp.whenReady({ eventLoop: 'native' })).toThrow(
+      'Native event loop integration is not available',
+    );
+    expect(() => nativeApp.whenReady({ eventLoop: 'fast' })).toThrow(TypeError);
+    expect(jest.getTimerCount()).toBe(0);
   } finally {
     jest.useRealTimers();
   }

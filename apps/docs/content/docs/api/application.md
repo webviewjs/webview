@@ -48,12 +48,15 @@ app.isReady(): boolean
 interface ApplicationRunOptions {
   interval?: number; // polling interval for the timer fallback in milliseconds; default 16
   ref?: boolean; // whether the pump keeps the runtime alive; default true
+  eventLoop?: 'auto' | 'native' | 'timer'; // how the pump is scheduled; default 'auto'
 }
 ```
 
+`eventLoop: 'auto'` pumps from Node's event loop where that is supported and polls on the timer elsewhere. `'native'` throws an `Error` when the integration is unavailable instead of falling back. `'timer'` always polls on the timer, which can help when comparing behavior or working around a problem in the native integration. Any other value throws a `TypeError`.
+
 When `ref` is `false`, the pump does not keep the process alive, like a timer after `unref()`. Deno 2.8 and newer provide Node-style timer handles; on earlier Deno 2 releases, keep the default `ref: true`.
 
-`whenReady()` accepts `{ autoRun?: true, interval?: number, ref?: boolean }` or `{ autoRun: false }`. When `autoRun` is false, the caller must pump events; passing `interval` or `ref` then throws.
+`whenReady()` accepts `{ autoRun?: true, interval?: number, ref?: boolean, eventLoop?: 'auto' | 'native' | 'timer' }` or `{ autoRun: false }`. When `autoRun` is false, the caller must pump events; passing `interval`, `ref` or `eventLoop` then throws.
 
 ```js
 await app.whenReady();
