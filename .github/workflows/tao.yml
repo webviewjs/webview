@@ -29,14 +29,17 @@ env:
 
 jobs:
   test:
-    name: ${{ matrix.os }} (${{ matrix.features || 'default features' }})
+    name: ${{ matrix.os }} (${{ matrix.features.label }} features)
     runs-on: ${{ matrix.os }}
     timeout-minutes: 40
     strategy:
       fail-fast: false
       matrix:
         os: [ubuntu-latest, macos-latest, windows-latest]
-        features: ['', 'serde,rwh_04,rwh_05,rwh_06']
+        # Cache keys cannot contain commas, so they use the label instead of the list.
+        features:
+          - { label: default, list: '' }
+          - { label: all, list: 'serde,rwh_04,rwh_05,rwh_06' }
     defaults:
       run:
         shell: bash
@@ -56,12 +59,12 @@ jobs:
             ~/.cargo/registry/index/
             ~/.cargo/registry/cache/
             crates/tao/target/
-          key: tao-${{ runner.os }}-${{ matrix.features }}-${{ hashFiles('crates/tao/Cargo.lock') }}
+          key: tao-${{ runner.os }}-${{ matrix.features.label }}-${{ hashFiles('crates/tao/Cargo.lock') }}
           restore-keys: |
-            tao-${{ runner.os }}-${{ matrix.features }}-
+            tao-${{ runner.os }}-${{ matrix.features.label }}-
       - run: cargo test --locked --features "$FEATURES"
         env:
-          FEATURES: ${{ matrix.features }}
+          FEATURES: ${{ matrix.features.list }}
 
   macros:
     name: tao-macros
