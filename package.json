@@ -14,8 +14,8 @@
     "test": "turbo run test && bun --filter @webviewjs/examples check",
     "lint": "oxlint .",
     "lint:fix": "oxlint --fix .",
-    "format": "prettier --write . && cargo fmt --manifest-path packages/webview/Cargo.toml",
-    "format:check": "prettier --check . && cargo fmt --manifest-path packages/webview/Cargo.toml -- --check",
+    "format": "prettier --write . && cargo fmt --manifest-path packages/webview/Cargo.toml && cargo fmt --manifest-path crates/tao/Cargo.toml --all",
+    "format:check": "prettier --check . && cargo fmt --manifest-path packages/webview/Cargo.toml -- --check && cargo fmt --manifest-path crates/tao/Cargo.toml --all -- --check",
     "check": "turbo run check",
     "clippy": "turbo run clippy",
     "prepare": "husky"
