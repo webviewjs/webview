@@ -8,7 +8,7 @@ const nativeTest = process.platform === 'darwin' && process.env.WEBVIEW_NATIVE_T
 const fixture = fileURLToPath(new URL('./fixtures/macos.mjs', import.meta.url));
 
 for (const runtime of ['node', 'bun']) {
-  for (const scenario of ['loading', 'shadows']) {
+  for (const scenario of ['loading', 'shadows', 'scheduling']) {
     nativeTest(
       `${runtime}: real macOS ${scenario}`,
       async () => {
@@ -55,6 +55,17 @@ for (const runtime of ['node', 'bun']) {
             expect(result.ipc).toBeGreaterThanOrEqual(9);
             expect(roots).toBeGreaterThanOrEqual(1);
             expect(ticks).toBeGreaterThanOrEqual(2);
+          } else if (scenario === 'scheduling') {
+            // Node.js pumps from its own event loop; Bun keeps the polling fallback.
+            expect(result.waited).toBe(runtime === 'node');
+            if (runtime === 'node') {
+              expect(result.idlePumpsPerSecond).toBeLessThan(5);
+              expect(result.medianRoundTripMs).toBeLessThan(5);
+            } else {
+              // The fixture polls every 50ms.
+              expect(result.idlePumpsPerSecond).toBeGreaterThanOrEqual(15);
+            }
+            expect(result.queuedWorkMs).toBeLessThan(50);
           } else {
             expect(result.combinations).toBe(16);
           }

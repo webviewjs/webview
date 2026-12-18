@@ -25,7 +25,63 @@ try {
   const keepAlive = setInterval(() => {}, 1000);
   try {
     await app.whenReady({ interval: 50, ref: false });
-    if (process.argv[2] === 'shadows') {
+    if (process.argv[2] === 'scheduling') {
+      // Count pumps and note whether the native integration supplied a wait timeout.
+      let pumps = 0;
+      let waited = false;
+      const pumpEvents = app.pumpEvents;
+      app.pumpEvents = (timeoutMs) => {
+        pumps++;
+        if (timeoutMs !== undefined) waited = true;
+        return pumpEvents.call(app, timeoutMs);
+      };
+      clearInterval(keepAlive);
+      const keepRunning = setTimeout(() => {}, 60000);
+      const win = app.createBrowserWindow({ title: 'Scheduling regression', width: 400, height: 250 });
+      windows.push(win);
+      const view = win.createWebview({ html: '<h1>idle</h1>' });
+      views.push(view);
+      let loaded = false;
+      let onMessage = () => {
+        loaded = true;
+      };
+      view.onIpcMessage(() => onMessage());
+      await until(() => {
+        if (!loaded) view.evaluateScript('window.ipc.postMessage("loaded")');
+        return loaded;
+      }, 'page never loaded');
+      // Let replies to the extra load probes arrive before measuring.
+      await delay(300);
+      onMessage = () => {};
+
+      // Idle with a window open: only this timer is pending in Node.
+      pumps = 0;
+      await delay(2000);
+      const idlePumpsPerSecond = pumps / 2;
+
+      // Node -> page -> IPC -> Node round trips.
+      const roundTrips = [];
+      for (let i = 0; i < 20; i++) {
+        const start = performance.now();
+        await new Promise((resolve) => {
+          onMessage = resolve;
+          view.evaluateScript('window.ipc.postMessage("pong")');
+        });
+        roundTrips.push(performance.now() - start);
+      }
+      roundTrips.sort((a, b) => a - b);
+
+      // Work an IPC callback queues must run although Node has nothing else scheduled.
+      const queuedWorkMs = await new Promise((resolve) => {
+        onMessage = () => {
+          const start = performance.now();
+          setTimeout(() => resolve(performance.now() - start), 0);
+        };
+        view.evaluateScript('setTimeout(() => window.ipc.postMessage("later"), 200)');
+      });
+      clearTimeout(keepRunning);
+      console.log(JSON.stringify({ waited, idlePumpsPerSecond, medianRoundTripMs: roundTrips[10], queuedWorkMs }));
+    } else if (process.argv[2] === 'shadows') {
       let combinations = 0;
       for (const decorations of [false, true]) {
         for (const resizable of [false, true]) {

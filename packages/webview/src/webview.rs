@@ -21,6 +21,7 @@ use wry::{
 
 use crate::browser_window::next_protocol_id;
 use crate::deferred_release::defer_release;
+use crate::node_event_loop::note_js_dispatch;
 use crate::types::*;
 use crate::web_context::JsWebContext;
 
@@ -59,7 +60,10 @@ fn call_bool_handler(handler: &WebviewBoolHandlerRef, env: Env, url: String) -> 
   borrowed
     .as_ref()
     .and_then(|func_ref| func_ref.borrow_back(&env).ok())
-    .and_then(|func| func.call(url).ok())
+    .and_then(|func| {
+      note_js_dispatch();
+      func.call(url).ok()
+    })
     .unwrap_or(true)
 }
 
@@ -73,7 +77,10 @@ fn call_new_window_handler(
   borrowed
     .as_ref()
     .and_then(|func_ref| func_ref.borrow_back(&env).ok())
-    .and_then(|func| func.call(event).ok())
+    .and_then(|func| {
+      note_js_dispatch();
+      func.call(event).ok()
+    })
     .unwrap_or(true)
 }
 
@@ -615,6 +622,7 @@ impl JsWebview {
               .map_err(|_| "Protocol handler is unavailable")
           })
           .and_then(|func| {
+            note_js_dispatch();
             func
               .call(request)
               .map_err(|_| "Protocol handler invocation failed")
@@ -672,6 +680,7 @@ impl JsWebview {
           })
           .collect::<Vec<_>>();
 
+        note_js_dispatch();
         let _ = on_ipc_msg.call(IpcMessage {
           body,
           headers,

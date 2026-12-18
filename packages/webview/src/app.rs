@@ -2,9 +2,11 @@ use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
 use std::rc::Rc;
 use std::sync::{Arc, Mutex};
+use std::time::Duration;
 
 use crate::browser_window::{BrowserWindow, WindowCloseState, WindowResource};
 use crate::deferred_release::{defer_release, release_deferred};
+use crate::node_event_loop::{clear_js_dispatch, note_js_dispatch};
 #[cfg(target_os = "android")]
 use crate::tray::JsTrayIcon;
 #[cfg(not(target_os = "android"))]
@@ -44,6 +46,22 @@ pub fn get_webview_version() -> Result<String> {
 
 type WindowEventHandler = Rc<RefCell<Option<FunctionRef<WindowEventPayload, ()>>>>;
 type WebviewLifecycles = Rc<RefCell<Vec<Rc<Cell<bool>>>>>;
+
+/// Converts a JavaScript pump timeout to Tao's form, where `Some(Duration::ZERO)` never sleeps
+/// and `None` sleeps without a deadline.
+fn pump_wait(timeout_ms: Option<f64>) -> Result<Option<Duration>> {
+  let Some(timeout_ms) = timeout_ms else {
+    return Ok(Some(Duration::ZERO));
+  };
+  if timeout_ms.is_nan() || timeout_ms < 0.0 {
+    return Err(napi::Error::new(
+      napi::Status::InvalidArg,
+      "timeoutMs must be a non-negative number or Infinity",
+    ));
+  }
+  // A timeout too long for Duration, including Infinity, has no practical deadline.
+  Ok(Duration::try_from_secs_f64(timeout_ms / 1000.0).ok())
+}
 
 fn dispatch_reentrant<T>(
   slot: &RefCell<Option<T>>,
@@ -203,6 +221,7 @@ impl AppState {
       &self.handler,
       |f| {
         if let Ok(func) = f.borrow_back(&self.env) {
+          note_js_dispatch();
           let _ = func.call(event);
         }
       },
@@ -219,6 +238,7 @@ impl AppState {
       &handler,
       |f| {
         if let Ok(func) = f.borrow_back(&self.env) {
+          note_js_dispatch();
           let _ = func.call(payload);
         }
       },
@@ -1129,12 +1149,18 @@ impl Application {
     Ok(())
   }
 
-  /// Pump the tao event loop once without blocking. Returns `true` while
-  /// the app is alive, `false` when it should stop. Drive this from the
-  /// public JavaScript Application.run() wrapper.
+  /// Pump the tao event loop once. Returns `true` while the app is alive, `false` when it
+  /// should stop. Drive this from the public JavaScript Application.run() wrapper.
+  ///
+  /// Without `timeoutMs` the pump never blocks. With it, macOS keeps dispatching native events
+  /// and sleeping in the main run loop until the pump has called into JavaScript, Node.js has
+  /// I/O ready, or `timeoutMs` milliseconds pass; `Infinity` waits without a deadline. Other
+  /// platforms ignore the timeout and never block.
   #[napi]
-  pub fn pump_events(&mut self) -> bool {
+  pub fn pump_events(&mut self, timeout_ms: Option<f64>) -> Result<bool> {
     use tao::event::Event;
+
+    let wait = pump_wait(timeout_ms)?;
 
     #[cfg(target_os = "macos")]
     use tao::platform::macos::{EventLoopExtPumpEvents, PumpStatus};
@@ -1144,8 +1170,9 @@ impl Application {
 
     release_deferred();
     if self.state.should_exit {
-      return false;
+      return Ok(false);
     }
+    clear_js_dispatch();
 
     // Fire the ready event on the first pump.
     if !self.state.ready {
@@ -1180,6 +1207,7 @@ impl Application {
         if let Some(callback) = callback.as_ref() {
           if let Ok(function) = callback.borrow_back(&self.state.env) {
             if let Some(payload) = event_payload(event) {
+              note_js_dispatch();
               let _ = function.call(payload);
             }
           }
@@ -1188,13 +1216,13 @@ impl Application {
     }
 
     if self.state.should_exit {
-      return false;
+      return Ok(false);
     }
 
     // Split borrows so the event handler can mutate application state.
     let event_loop = match &mut self.event_loop {
       Some(event_loop) => event_loop,
-      None => return false,
+      None => return Ok(false),
     };
 
     let state = &mut self.state;
@@ -1207,10 +1235,25 @@ impl Application {
      */
     #[cfg(target_os = "macos")]
     {
-      let status = event_loop.pump_events(|event, _target, control_flow| {
+      use crate::node_event_loop::pump_should_return;
+
+      let waits = wait != Some(Duration::ZERO);
+      let wait = if pump_should_return() {
+        Some(Duration::ZERO)
+      } else {
+        wait
+      };
+
+      let status = event_loop.pump_events_with_timeout(wait, |event, _target, control_flow| {
         use tao::event_loop::ControlFlow;
 
-        *control_flow = ControlFlow::Poll;
+        // Polling ends a waiting pump at the next idle point. Return once JavaScript ran or
+        // libuv has I/O ready: the deadline was computed before either happened.
+        *control_flow = if waits && !pump_should_return() {
+          ControlFlow::Wait
+        } else {
+          ControlFlow::Poll
+        };
 
         if let Event::WindowEvent {
           window_id,
@@ -1241,6 +1284,8 @@ impl Application {
     {
       use tao::{event::StartCause, event_loop::ControlFlow};
 
+      let _ = wait;
+
       event_loop.run_return(|event, _target, control_flow| {
         *control_flow = ControlFlow::Poll;
 
@@ -1267,7 +1312,7 @@ impl Application {
     }
 
     release_deferred();
-    !state.should_exit
+    Ok(!state.should_exit)
   }
 
   /// Run Tao's native event loop continuously on the current thread.
@@ -1328,7 +1373,7 @@ impl Application {
   pub fn run(&mut self, _options: Option<ApplicationRunOptions>) -> Result<()> {
     // Note: this is intentionally calling pump_events() once
     // the js side overrides this with a setInterval to keep the event loop alive.
-    self.pump_events();
+    self.pump_events(None)?;
     Ok(())
   }
 }
@@ -1341,7 +1386,7 @@ impl Drop for Application {
 
 #[cfg(test)]
 mod tests {
-  use super::{dispatch_reentrant, release_resource, AppState, WindowId};
+  use super::{dispatch_reentrant, pump_wait, release_resource, AppState, WindowId};
   use crate::browser_window::{CloseRequestState, WindowResource};
   use crate::webview::WebviewResource;
   use napi::Env;
@@ -1349,6 +1394,7 @@ mod tests {
     cell::{Cell, RefCell},
     collections::HashMap,
     rc::Rc,
+    time::Duration,
   };
   use tao::keyboard::ModifiersState;
 
@@ -1374,6 +1420,26 @@ mod tests {
       #[cfg(not(target_os = "android"))]
       tray_resources: Vec::new(),
       web_contexts: Vec::new(),
+    }
+  }
+
+  #[test]
+  fn pump_wait_converts_javascript_timeouts() {
+    assert_eq!(pump_wait(None).unwrap(), Some(Duration::ZERO));
+    assert_eq!(pump_wait(Some(0.0)).unwrap(), Some(Duration::ZERO));
+    assert_eq!(
+      pump_wait(Some(16.5)).unwrap(),
+      Some(Duration::from_micros(16_500))
+    );
+    assert_eq!(pump_wait(Some(f64::INFINITY)).unwrap(), None);
+    assert_eq!(pump_wait(Some(f64::MAX)).unwrap(), None);
+  }
+
+  #[test]
+  fn pump_wait_rejects_negative_and_nan_timeouts() {
+    for timeout in [-1.0, f64::NEG_INFINITY, f64::NAN] {
+      let error = pump_wait(Some(timeout)).unwrap_err();
+      assert_eq!(error.status, napi::Status::InvalidArg);
     }
   }
 

@@ -28,30 +28,30 @@ new Application(options?: ApplicationOptions | null)
 app.run(options?: ApplicationRunOptions | null): void
 app.runSync(): void
 app.stop(): void
-app.pumpEvents(): boolean
+app.pumpEvents(timeoutMs?: number): boolean
 app.whenReady(options?: ApplicationWhenReadyOptions): Promise<void>
 app.isReady(): boolean
 ```
 
-| Method                   | Behavior                                                                                                                                                      |
-| ------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `run({ interval, ref })` | Starts a JavaScript timer that calls `pumpEvents()` every 16 ms by default. Returns immediately. A second call while the timer is active does not replace it. |
-| `runSync()`              | Emits `ready` if needed, then enters the native event loop and blocks JavaScript until the application exits.                                                 |
-| `stop()`                 | Clears the JavaScript pump timer. Native windows remain open and resources remain allocated.                                                                  |
-| `pumpEvents()`           | Processes one non-blocking batch and returns `true` while active, `false` after exit.                                                                         |
-| `whenReady()`            | Resolves after the first pump emits `ready`; starts `run()` by default.                                                                                       |
-| `isReady()`              | Reports whether readiness has been reached by a pump or `runSync()`.                                                                                          |
+| Method                   | Behavior                                                                                                                                                                                                               |
+| ------------------------ | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `run({ interval, ref })` | Starts pumping native events and returns immediately. Node.js on macOS pumps from its own event loop; other runtimes and platforms poll every `interval` ms (16 by default). A second call while pumping does nothing. |
+| `runSync()`              | Emits `ready` if needed, then enters the native event loop and blocks JavaScript until the application exits.                                                                                                          |
+| `stop()`                 | Stops the event pump. Native windows remain open and resources remain allocated.                                                                                                                                       |
+| `pumpEvents(timeoutMs?)` | Processes one batch and returns `true` while active, `false` after exit. Without `timeoutMs` it never blocks. On macOS, a timeout makes it sleep until JavaScript ran, Node.js has I/O ready, or the timeout passes.   |
+| `whenReady()`            | Resolves after the first pump emits `ready`; starts `run()` by default.                                                                                                                                                |
+| `isReady()`              | Reports whether readiness has been reached by a pump or `runSync()`.                                                                                                                                                   |
 
 `ApplicationRunOptions`:
 
 ```ts
 interface ApplicationRunOptions {
-  interval?: number; // milliseconds; default 16
-  ref?: boolean; // whether the timer keeps the runtime alive; default true
+  interval?: number; // polling interval for the timer fallback in milliseconds; default 16
+  ref?: boolean; // whether the pump keeps the runtime alive; default true
 }
 ```
 
-When `ref` is `false`, WebviewJS calls `unref()` on the timer handle. Deno 2.8 and newer provide Node-style timer handles; on earlier Deno 2 releases, keep the default `ref: true`.
+When `ref` is `false`, the pump does not keep the process alive, like a timer after `unref()`. Deno 2.8 and newer provide Node-style timer handles; on earlier Deno 2 releases, keep the default `ref: true`.
 
 `whenReady()` accepts `{ autoRun?: true, interval?: number, ref?: boolean }` or `{ autoRun: false }`. When `autoRun` is false, the caller must pump events; passing `interval` or `ref` then throws.
 

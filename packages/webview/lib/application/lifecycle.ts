@@ -1,11 +1,12 @@
 import { Application as NativeApplication } from '../../js-bindings';
 import type { Application, ApplicationEvent, ApplicationRunOptions } from '../../js-bindings';
 import { ApplicationEventLoop } from '../internal/application/event-loop';
+import { createNativeEventLoop } from '../internal/application/native-event-loop';
 import { emitEvent, eventEmitterFor } from '../internal/events/event-emitter';
 import type { ApplicationWhenReadyOptions } from '../types/application';
 
 interface ApplicationState {
-  /** JavaScript timer responsible for pumping the native event queue. */
+  /** Schedules native event pumping from the host event loop or a fallback timer. */
   eventLoop: ApplicationEventLoop;
   /** Callback registered through the legacy `onEvent` API. */
   legacyEventHandler: ((event: ApplicationEvent) => void) | null;
@@ -25,7 +26,7 @@ function stateFor(application: Application): ApplicationState {
   let state = states.get(application);
   if (state === undefined) {
     state = {
-      eventLoop: new ApplicationEventLoop(() => application.pumpEvents()),
+      eventLoop: new ApplicationEventLoop((timeoutMs) => application.pumpEvents(timeoutMs), createNativeEventLoop),
       legacyEventHandler: null,
       nativeEventsInstalled: false,
     };
@@ -69,15 +70,17 @@ export function bind(this: Application, handler?: ((event: ApplicationEvent) => 
 }
 
 /**
- * Starts the JavaScript timer that pumps native application events.
- * @param options Polling interval and Node.js timer reference behavior.
+ * Starts pumping native application events from the host event loop, or from a timer where
+ * native integration is unavailable.
+ * @param options Polling interval for the timer fallback and whether pumping keeps the
+ * process alive.
  */
 export function run(this: Application, options?: ApplicationRunOptions | null): void {
   ensureApplicationEvents(this);
   stateFor(this).eventLoop.start(options ?? undefined);
 }
 
-/** Stops the timer that pumps native application events. */
+/** Stops pumping native application events. */
 export function stop(this: Application): void {
   stateFor(this).eventLoop.stop();
 }

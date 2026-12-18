@@ -9,6 +9,7 @@ pub mod version;
 pub mod app;
 pub mod browser_window;
 pub mod menu;
+pub mod node_event_loop;
 pub mod notifications;
 #[cfg(not(target_os = "android"))]
 pub mod tray;

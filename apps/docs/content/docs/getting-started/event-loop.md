@@ -7,15 +7,22 @@ The native window system has its own event queue. WebviewJS processes it by call
 
 ## `run()` and `pumpEvents()`
 
-`app.run()` starts a JavaScript `setInterval` that pumps native events every 16 ms by default. The call returns immediately. The timer runs in the normal JavaScript event loop, so timers, I/O, and promises continue to run.
+`app.run()` starts pumping native events and returns immediately. Timers, I/O, and promises keep running in the JavaScript event loop.
+
+How the pump is scheduled depends on the runtime and platform:
+
+- **Node.js on macOS** pumps from Node's own event loop. Just before Node would wait for I/O, WebviewJS waits in the macOS run loop instead, with Node's next timer as the deadline. Either side can end the wait: a native event, a page message, Node I/O, or a due timer. An idle window does not wake the process on a fixed schedule.
+- **Everywhere else** (Bun, Deno, Windows and Linux), `run()` starts a JavaScript `setInterval` that pumps native events every 16 ms by default.
 
 ```js
-app.run({ interval: 16 }); // about 60 event-pump calls per second
+app.run({ interval: 16 }); // timer fallback: about 60 event-pump calls per second
 ```
 
-The interval is a polling cadence, not a frame-rate guarantee. `app.run({ ref: false })` calls `unref()` on the timer so it does not by itself keep the runtime alive. Calling `run()` when a timer is already active does not replace it or update its options. Deno added Node-style timer handles in 2.8; on earlier Deno 2 releases, leave `ref` at its default because the global timer returns a number. See [Deno's timer compatibility notes](https://docs.deno.com/runtime/fundamentals/node/#use-node-globals-like-process-and-buffer).
+The interval is a polling cadence for the timer fallback, not a frame-rate guarantee, and it is ignored when the pump runs from Node's event loop. `app.run({ ref: false })` lets the process exit when nothing else keeps it alive, like a timer with `unref()`. Calling `run()` while the pump is already running does not restart it or update its options. Deno added Node-style timer handles in 2.8; on earlier Deno 2 releases, leave `ref` at its default because the global timer returns a number. See [Deno's timer compatibility notes](https://docs.deno.com/runtime/fundamentals/node/#use-node-globals-like-process-and-buffer).
 
-`app.pumpEvents()` processes one non-blocking batch and returns `true` while the application is active, or `false` after shutdown. `run()` uses that result to stop its timer. Use `pumpEvents()` directly only if you are managing the cadence yourself.
+`app.pumpEvents()` processes one non-blocking batch and returns `true` while the application is active, or `false` after shutdown. `run()` uses that result to stop pumping. Use `pumpEvents()` directly only if you are managing the cadence yourself.
+
+`app.pumpEvents(timeoutMs)` is the waiting form that `run()` uses on macOS. It keeps dispatching native events and sleeping until a native callback has run JavaScript, Node.js has I/O ready, or `timeoutMs` passes (`Infinity` has no deadline). It blocks JavaScript while it sleeps, so call it yourself only from code that already accounts for that. Other platforms ignore the timeout.
 
 ## Readiness
 
@@ -34,7 +41,7 @@ app.pumpEvents();
 await ready;
 ```
 
-With `autoRun: false`, `interval` and `ref` are invalid options because no timer is created.
+With `autoRun: false`, `interval` and `ref` are invalid options because the pump is not started.
 
 ## Blocking mode
 
@@ -43,10 +50,10 @@ With `autoRun: false`, `interval` and `ref` are invalid options because no timer
 ## Stop and exit
 
 ```js
-app.stop(); // stop only the JavaScript timer; windows and native resources remain
+app.stop(); // stop only the event pump; windows and native resources remain
 app.exit(); // dispose application-owned native resources and mark the app exited
 ```
 
-`stop()` is useful before taking over event pumping yourself. It does not close or dispose windows. `exit()` prevents creation of new resources; a running `run()` timer stops on its next pump. See [Application lifecycle](../guides/application-lifecycle) for shutdown and window-close behavior.
+`stop()` is useful before taking over event pumping yourself. It does not close or dispose windows. `exit()` prevents creation of new resources; a running pump stops after its next call. See [Application lifecycle](../guides/application-lifecycle) for shutdown and window-close behavior.
 
 On macOS, create and use `Application` on the main JavaScript thread. Do not move GUI calls to a worker thread.

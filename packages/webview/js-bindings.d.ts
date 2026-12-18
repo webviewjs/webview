@@ -17,11 +17,15 @@ export declare class Application {
   createChildBrowserWindow(options?: BrowserWindowOptions | undefined | null): BrowserWindow
   setMenu(menuOptions?: MenuOptions | undefined | null): void
   /**
-   * Pump the tao event loop once without blocking. Returns `true` while
-   * the app is alive, `false` when it should stop. Drive this from the
-   * public JavaScript Application.run() wrapper.
+   * Pump the tao event loop once. Returns `true` while the app is alive, `false` when it
+   * should stop. Drive this from the public JavaScript Application.run() wrapper.
+   *
+   * Without `timeoutMs` the pump never blocks. With it, macOS keeps dispatching native events
+   * and sleeping in the main run loop until the pump has called into JavaScript, Node.js has
+   * I/O ready, or `timeoutMs` milliseconds pass; `Infinity` waits without a deadline. Other
+   * platforms ignore the timeout and never block.
    */
-  pumpEvents(): boolean
+  pumpEvents(timeoutMs?: number | undefined | null): boolean
   /**
    * Run Tao's native event loop continuously on the current thread.
    *
@@ -147,6 +151,22 @@ export declare class NativeNotification {
   close(): void
 }
 export type JsNotification = NativeNotification
+
+/**
+ * Connects the native event pump to the libuv loop of the current Node.js environment.
+ *
+ * The callback receives the longest time in milliseconds the pump may sleep before libuv has
+ * work, or `Infinity` when only an external event can produce work.
+ */
+export declare class NodeEventLoop {
+  /** Whether this platform and host process support native event loop integration. */
+  static isSupported(): boolean
+  constructor(onPrepare: (arg: number) => void, keepAlive: boolean)
+  /** Whether the integration keeps the Node.js process alive while it is open. */
+  setKeepAlive(keepAlive: boolean): void
+  /** Stops calling the callback and releases the libuv handles. Further calls do nothing. */
+  close(): void
+}
 
 export declare class TrayIcon {
   constructor()
@@ -283,7 +303,10 @@ export interface ApplicationOptions {
 }
 
 export interface ApplicationRunOptions {
-  /** The interval in milliseconds to pump events. Defaults to 16 (60 FPS).  */
+  /**
+   * The interval in milliseconds to poll for events when the pump runs on a timer. Defaults
+   * to 16 (60 FPS). Ignored where the pump runs from Node.js's event loop.
+   */
   interval?: number
   /** Whether to keep the event loop alive. Defaults to true.  */
   ref?: boolean

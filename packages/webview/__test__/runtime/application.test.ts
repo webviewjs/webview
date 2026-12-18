@@ -74,6 +74,21 @@ test('run is idempotent, defaults to 16ms, honors ref false, and stop clears its
   }
 });
 
+test('run polls without waiting in the pump when the runtime has no libuv loop', () => {
+  jest.useFakeTimers();
+  try {
+    const app = new Application();
+
+    app.run();
+    jest.advanceTimersByTime(16);
+    app.stop();
+
+    expect(calls(app, 'pumpEvents').map((call) => call.args)).toEqual([[undefined]]);
+  } finally {
+    jest.useRealTimers();
+  }
+});
+
 test('run uses the requested interval and a false pump result stops polling', () => {
   jest.useFakeTimers();
   try {

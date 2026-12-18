@@ -10,13 +10,14 @@ import type { ApplicationEvent, IpcMessage } from '../js-bindings';
 declare module '../js-bindings' {
   interface Application extends EventEmitter<NodeEventMap<ApplicationEventMap>> {
     /**
-     * Starts polling native application events. Calls made while the event pump
-     * is already running do not create another timer.
-     * @param options Polling interval in milliseconds (default `16`) and whether
-     * the timer keeps Node.js alive (default `true`).
+     * Starts pumping native application events. On macOS under Node.js the pump runs from
+     * Node's event loop and sleeps until native or Node.js work arrives. Elsewhere it polls
+     * on a timer. Calls made while the event pump is already running do nothing.
+     * @param options Polling interval in milliseconds for the timer (default `16`) and
+     * whether pumping keeps the process alive (default `true`).
      */
     run(options?: ApplicationRunOptions | null): void;
-    /** Stops the JavaScript timer that pumps native application events. */
+    /** Stops pumping native application events. */
     stop(): void;
     /**
      * Resolves when the native application is ready. By default, starts the
