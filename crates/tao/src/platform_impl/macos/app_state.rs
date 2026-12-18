@@ -209,6 +209,20 @@ impl Handler {
     self.ready.store(true, Ordering::Release);
   }
 
+  /// Returns the exit code and resets the control flow, which lives in this process-wide handler
+  /// and would otherwise make every later event loop exit on its first iteration.
+  fn take_exit_code(&self) -> i32 {
+    let mut control_flow = self.control_flow.lock().unwrap();
+    let code = match *control_flow {
+      ControlFlow::ExitWithCode(code) => code,
+      _ => 0,
+    };
+    *control_flow = ControlFlow::default();
+    // Report a change on the next iteration, so `cleared` arms the waker for the new flow.
+    *self.control_flow_prev.lock().unwrap() = ControlFlow::Wait;
+    code
+  }
+
   fn should_exit(&self) -> bool {
     matches!(
       *self.control_flow.lock().unwrap(),
@@ -412,11 +426,8 @@ impl AppState {
     HANDLER.handle_nonuser_event(EventWrapper::StaticEvent(Event::LoopDestroyed));
     HANDLER.set_in_callback(false);
     HANDLER.callback.lock().unwrap().take();
-    if let ControlFlow::ExitWithCode(code) = HANDLER.get_old_and_new_control_flow().1 {
-      code
-    } else {
-      0
-    }
+    HANDLER.waker().stop();
+    HANDLER.take_exit_code()
   }
 
   pub fn launched(app_delegate: &AppDelegate) {
@@ -664,8 +675,22 @@ fn apply_activation_policy(app_delegate: &AppDelegate) {
 
 #[cfg(test)]
 mod tests {
-  use super::{ControlFlow, PumpIdleAction, PumpWait};
+  use super::{ControlFlow, Handler, PumpIdleAction, PumpWait};
   use std::time::{Duration, Instant};
+
+  #[test]
+  fn taking_the_exit_code_lets_a_later_event_loop_run() {
+    let handler = Handler::default();
+    *handler.control_flow.lock().unwrap() = ControlFlow::ExitWithCode(3);
+
+    assert_eq!(handler.take_exit_code(), 3);
+    assert!(!handler.should_exit());
+    assert_eq!(
+      handler.get_old_and_new_control_flow(),
+      (ControlFlow::Wait, ControlFlow::Poll)
+    );
+    assert_eq!(handler.take_exit_code(), 0);
+  }
 
   #[test]
   fn pumps_without_a_wait_leave_the_waker_to_the_control_flow() {
