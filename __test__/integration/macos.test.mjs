@@ -8,7 +8,7 @@ const skip = process.platform !== 'darwin' || process.env.WEBVIEW_NATIVE_TESTS !
 const fixture = fileURLToPath(new URL('./fixtures/macos.mjs', import.meta.url));
 
 for (const runtime of ['node', 'bun']) {
-  for (const scenario of ['loading', 'shadows']) {
+  for (const scenario of ['loading', 'shadows', 'focusless']) {
     test(`${runtime}: real macOS ${scenario}`, { skip, timeout: 30000 }, async () => {
       let roots = 0;
       let ticks = 0;
@@ -51,8 +51,10 @@ for (const runtime of ['node', 'bun']) {
           assert.ok(result.ipc >= 9);
           assert.ok(roots >= 1);
           assert.ok(ticks >= 2);
-        } else {
+        } else if (scenario === 'shadows') {
           assert.equal(result.combinations, 16);
+        } else {
+          assert.equal(result.loaded, true);
         }
       } finally {
         clearTimeout(watchdog);

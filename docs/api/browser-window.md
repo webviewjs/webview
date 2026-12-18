@@ -167,8 +167,11 @@ macosTitlebarButtonsHidden?: boolean
 macosFullsizeContentView?: boolean
 macosDisallowHidpi?: boolean
 macosHasShadow?: boolean
+macosWindowLevel?: number
 macosTabbingIdentifier?: string
 ```
+
+`macosWindowLevel` sets the native `NSWindowLevel` after `alwaysOnTop` is applied. For example, `25` selects the status bar level. Use `setMacosWindowLevel()` to change it later. Both have no effect on other platforms.
 
 ### macOS runtime extensions
 
@@ -177,6 +180,7 @@ win.simpleFullscreen(): boolean
 win.setSimpleFullscreen(fullscreen: boolean): boolean
 win.hasShadow(): boolean
 win.setHasShadow(value: boolean): void
+win.setMacosWindowLevel(level: number): void
 win.setTabbingIdentifier(identifier: string): void
 win.tabbingIdentifier(): string
 win.isDocumentEdited(): boolean

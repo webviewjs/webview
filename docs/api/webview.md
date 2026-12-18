@@ -28,8 +28,12 @@ interface WebviewOptions {
   newWindowHandler?: (event: WebviewNewWindowEvent) => boolean; // allow or cancel new windows
   enableDragRegionHelpers?: boolean; // default: true; drag regions and window.webviewjs
   nativeFileDrop?: boolean; // default: false; receive native file/folder drops
+  acceptFirstMouse?: boolean; // macOS, default: false
+  focused?: boolean; // Windows and Linux, default: true
 }
 ```
+
+On macOS, `acceptFirstMouse: true` lets the first click on an inactive window reach the page instead of only activating the window. On Windows and Linux, `focused: false` prevents the webview from taking keyboard focus at creation. Set `focused: false` on the window as well to avoid taking focus from the frontmost application.
 
 `nativeFileDrop` is opt-in. When enabled, Wry installs a native drag-and-drop
 handler for this webview and emits `drag-enter`, `drag-over`, `drag-drop`, and

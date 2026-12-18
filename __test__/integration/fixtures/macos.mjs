@@ -4,7 +4,7 @@ import { setTimeout as delay } from 'node:timers/promises';
 
 const require = createRequire(import.meta.url);
 const { Application } = require('../../../index.js');
-const app = new Application();
+const app = new Application(process.argv[2] === 'focusless' ? { activateIgnoringOtherApps: false } : undefined);
 const windows = [];
 const views = [];
 
@@ -25,7 +25,20 @@ try {
   const keepAlive = setInterval(() => {}, 1000);
   try {
     await app.whenReady({ interval: 50, ref: false });
-    if (process.argv[2] === 'shadows') {
+    if (process.argv[2] === 'focusless') {
+      const win = app.createBrowserWindow({ focused: false, alwaysOnTop: true, macosWindowLevel: 25 });
+      windows.push(win);
+      const view = win.createWebview({ html: '<h1>Focusless window</h1>', acceptFirstMouse: true, focused: false });
+      views.push(view);
+      win.setMacosWindowLevel(3);
+      win.setMacosWindowLevel(25);
+      let loaded = false;
+      view.on('page-load-finished', () => {
+        loaded = true;
+      });
+      await until(() => loaded, 'focusless webview never loaded');
+      console.log(JSON.stringify({ loaded }));
+    } else if (process.argv[2] === 'shadows') {
       let combinations = 0;
       for (const decorations of [false, true]) {
         for (const resizable of [false, true]) {
