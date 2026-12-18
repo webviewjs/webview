@@ -3332,7 +3332,6 @@ dependencies = [
 [[package]]
 name = "tao"
 version = "0.37.2"
-source = "git+https://github.com/webviewjs/tao?rev=73ab3e94986f045ad379faee9b2560bffd84012c#73ab3e94986f045ad379faee9b2560bffd84012c"
 dependencies = [
  "bitflags 2.13.2",
  "block2",
@@ -3359,7 +3358,7 @@ dependencies = [
  "parking_lot",
  "percent-encoding",
  "raw-window-handle",
- "tao-macros 0.1.4 (git+https://github.com/webviewjs/tao?rev=73ab3e94986f045ad379faee9b2560bffd84012c)",
+ "tao-macros 0.1.4",
  "unicode-segmentation",
  "url",
  "windows 0.62.2",
@@ -3371,8 +3370,6 @@ dependencies = [
 [[package]]
 name = "tao-macros"
 version = "0.1.4"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "5f7eeb6d99155545da6150a1795945f16ac9c178deb2a5f2e74d776107bd5849"
 dependencies = [
  "proc-macro2",
  "quote",
@@ -3382,7 +3379,8 @@ dependencies = [
 [[package]]
 name = "tao-macros"
 version = "0.1.4"
-source = "git+https://github.com/webviewjs/tao?rev=73ab3e94986f045ad379faee9b2560bffd84012c#73ab3e94986f045ad379faee9b2560bffd84012c"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "5f7eeb6d99155545da6150a1795945f16ac9c178deb2a5f2e74d776107bd5849"
 dependencies = [
  "proc-macro2",
  "quote",

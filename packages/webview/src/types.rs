@@ -235,10 +235,16 @@ pub struct ApplicationEvent {
 
 #[napi(object)]
 pub struct ApplicationRunOptions {
-  /** The interval in milliseconds to pump events. Defaults to 16 (60 FPS). */
+  /// The interval in milliseconds to poll for events when the pump runs on a timer. Defaults
+  /// to 16 (60 FPS). Ignored where the pump runs from Node.js's event loop.
   pub interval: Option<u32>,
   /** Whether to keep the event loop alive. Defaults to true. */
   pub ref_: Option<bool>,
+  /// How the pump is scheduled. `"auto"` (the default) runs it from Node.js's event loop where
+  /// supported and falls back to the timer elsewhere. `"native"` requires that integration and
+  /// throws without it. `"timer"` always polls on the timer. Read by the JavaScript layer.
+  #[napi(ts_type = "'auto' | 'native' | 'timer'")]
+  pub event_loop: Option<String>,
 }
 
 // ── browser_window types ──────────────────────────────────────────────────────

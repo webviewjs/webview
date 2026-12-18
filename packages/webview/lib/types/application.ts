@@ -27,6 +27,8 @@ export type ApplicationWhenReadyOptions =
       interval?: number;
       /** Keep the Node.js process alive while the event pump is running. */
       ref?: boolean;
+      /** How the event pump is scheduled. Defaults to `"auto"`. */
+      eventLoop?: 'auto' | 'native' | 'timer';
     }
   | {
       /** Wait for readiness without starting the event pump. */
@@ -35,4 +37,6 @@ export type ApplicationWhenReadyOptions =
       interval?: never;
       /** Not supported when `autoRun` is `false`. */
       ref?: never;
+      /** Not supported when `autoRun` is `false`. */
+      eventLoop?: never;
     };

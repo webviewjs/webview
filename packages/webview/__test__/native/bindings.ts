@@ -229,8 +229,8 @@ class Application {
     state.menu = menu;
   }
 
-  pumpEvents(): boolean {
-    const state = recordCall(this, 'pumpEvents');
+  pumpEvents(timeoutMs?: number | null): boolean {
+    const state = recordCall(this, 'pumpEvents', [timeoutMs]);
     return state.pumpResult && !state.exited;
   }
 
@@ -238,8 +238,22 @@ class Application {
     recordCall(this, 'runSync');
   }
 
-  run(options: { interval?: number; ref?: boolean } | null = null): void {
+  run(options: { interval?: number; ref?: boolean; eventLoop?: string } | null = null): void {
     recordCall(this, 'run', [options]);
+  }
+}
+
+/**
+ * Reports support like the real macOS addon. The runtime suite runs under Bun, which cannot
+ * host the libuv integration, so constructing it is a test failure.
+ */
+class NodeEventLoop {
+  static isSupported(): boolean {
+    return true;
+  }
+
+  constructor() {
+    throw new Error('_NodeEventLoop must not be constructed when the runtime has no libuv loop');
   }
 }
 
@@ -725,6 +739,7 @@ const prototypeBaseline = Object.freeze({
 
 export {
   Application,
+  NodeEventLoop as _NodeEventLoop,
   BrowserWindow,
   Webview,
   WebContext,

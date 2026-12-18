@@ -5,10 +5,13 @@ import { fileURLToPath } from 'node:url';
 
 // Opt in: these tests open real AppKit windows and must never use the fake preload.
 const nativeTest = process.platform === 'darwin' && process.env.WEBVIEW_NATIVE_TESTS === '1' ? test : test.skip;
-const fixture = fileURLToPath(new URL('./fixtures/macos.mjs', import.meta.url));
+const windowFixture = fileURLToPath(new URL('./fixtures/macos.mjs', import.meta.url));
+const lifecycleFixture = fileURLToPath(new URL('./fixtures/lifecycle.mjs', import.meta.url));
+const lifecycleScenarios = new Set(['lifecycle', 'process-exit']);
 
 for (const runtime of ['node', 'bun']) {
-  for (const scenario of ['loading', 'shadows']) {
+  for (const scenario of ['loading', 'shadows', 'scheduling', 'lifecycle', 'process-exit']) {
+    const fixture = lifecycleScenarios.has(scenario) ? lifecycleFixture : windowFixture;
     nativeTest(
       `${runtime}: real macOS ${scenario}`,
       async () => {
@@ -55,6 +58,26 @@ for (const runtime of ['node', 'bun']) {
             expect(result.ipc).toBeGreaterThanOrEqual(9);
             expect(roots).toBeGreaterThanOrEqual(1);
             expect(ticks).toBeGreaterThanOrEqual(2);
+          } else if (scenario === 'scheduling') {
+            // Node.js pumps from its own event loop; Bun keeps the polling fallback.
+            expect(result.waited).toBe(runtime === 'node');
+            if (runtime === 'node') {
+              expect(result.idlePumpsPerSecond).toBeLessThan(5);
+              expect(result.medianRoundTripMs).toBeLessThan(5);
+            } else {
+              // The fixture polls every 50ms.
+              expect(result.idlePumpsPerSecond).toBeGreaterThanOrEqual(15);
+            }
+            expect(result.queuedWorkMs).toBeLessThan(50);
+          } else if (scenario === 'lifecycle') {
+            // The process exiting on its own above shows that no pump kept a referenced handle.
+            expect(result.applications).toBe(3);
+            expect(result.waited).toBe(runtime === 'node');
+            for (const count of result.fds) {
+              expect(count).toBeLessThanOrEqual(result.baselineFds);
+            }
+          } else if (scenario === 'process-exit') {
+            expect(result.exited).toBe(true);
           } else {
             expect(result.combinations).toBe(16);
           }
