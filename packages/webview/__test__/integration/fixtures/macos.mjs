@@ -12,8 +12,8 @@ function check(value, message) {
   if (!value) throw new Error(message);
 }
 
-async function until(predicate, message) {
-  const deadline = Date.now() + 10000;
+async function until(predicate, message, timeoutMs = 10000) {
+  const deadline = Date.now() + timeoutMs;
   while (!predicate()) {
     check(Date.now() < deadline, message);
     await delay(50);
@@ -169,9 +169,10 @@ try {
       for (const win of windows) {
         win.setSize(460, 300, true);
         win.focus();
-        await delay(100);
-        check(win.isFocused(), 'window did not receive focus');
-        check(win.getInnerSize(true).width === 460, 'resize failed');
+        // AppKit activates the app asynchronously, and only then does the window become key.
+        // Tao also applies the new size asynchronously on the main queue.
+        await until(() => win.isFocused(), 'window did not receive focus', 3000);
+        await until(() => win.getInnerSize(true).width === 460, 'resize failed', 3000);
       }
       for (const view of views) {
         const value = await new Promise((resolve) =>
