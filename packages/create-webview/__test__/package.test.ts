@@ -20,7 +20,7 @@ test('publishes only built files, README, and MIT license', async () => {
   const manifest = JSON.parse(await readFile(join(packageRoot, 'package.json'), 'utf8'));
   expect(manifest.files).toEqual(['dist/', 'README.md', 'LICENSE']);
   expect(manifest.type).toBe('module');
-  expect(manifest.engines.node).toBe('>=24');
+  expect(manifest.engines.node).toBe('>=22');
   expect(manifest.license).toBe('MIT');
   expect(await readFile(join(packageRoot, 'README.md'), 'utf8')).toBeTruthy();
   expect(await readFile(join(packageRoot, 'LICENSE'), 'utf8')).toMatch(/^MIT License/m);
@@ -34,6 +34,7 @@ test('keeps downloadable basic starters in the repository root with workspace de
   for (const example of ['basic-ts', 'basic-js']) {
     const exampleManifest = JSON.parse(await readFile(join(examplesRoot, example, 'package.json'), 'utf8'));
     expect(exampleManifest.private).toBe(true);
+    expect(exampleManifest.engines.node).toBe('>=22');
     expect(exampleManifest.dependencies['@webviewjs/webview']).toBe('workspace:*');
     expect(await readFile(join(examplesRoot, example, 'README.md'), 'utf8')).toBeTruthy();
   }

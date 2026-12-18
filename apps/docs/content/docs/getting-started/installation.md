@@ -7,7 +7,7 @@ WebviewJS ships a platform-specific N-API addon as an optional dependency. Insta
 
 ## Install the package
 
-**Node.js** (Node.js 24 or newer):
+**Node.js** (Node.js 22 or newer):
 
 ```sh
 npm install @webviewjs/webview
@@ -37,7 +37,7 @@ Deno uses an npm specifier:
 import { Application } from 'npm:@webviewjs/webview';
 ```
 
-The package declares Node.js `>=24`. Bun and Deno load the same platform addon through their Node/N-API compatibility layers; their package installation and command-line behavior differ.
+The package declares Node.js `>=22`. Building standalone Node.js executables with `webview build` still requires Node.js 24 or newer. Bun and Deno load the same platform addon through their Node/N-API compatibility layers; their package installation and command-line behavior differ.
 
 ### Running with Deno
 

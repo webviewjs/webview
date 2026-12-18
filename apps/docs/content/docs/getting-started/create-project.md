@@ -91,7 +91,7 @@ my-app/
     └── index.html
 ```
 
-`npm run dev` runs the example's Node.js entry file. `npm run build` invokes `webview build` and embeds `src/index.html` into the standalone executable. The basic examples require Node.js 24 or newer and carry a published `@webviewjs/webview` dependency range; repository workspace dependency versions are not copied into generated projects.
+`npm run dev` runs the example's Node.js entry file. `npm run build` invokes `webview build` and embeds `src/index.html` into the standalone executable. Use Node.js 22 or newer to run the basic examples (Node.js 22.18 or newer for the TypeScript starter without flags). Building standalone executables still requires Node.js 24 or newer. The examples carry a published `@webviewjs/webview` dependency range; repository workspace dependency versions are not copied into generated projects.
 
 The basic examples target Node.js. To use Bun or Deno as the application runtime, install the package for that runtime and use the corresponding import form described in [Installation](./installation); the basic starters do not generate Bun- or Deno-specific scripts.
 

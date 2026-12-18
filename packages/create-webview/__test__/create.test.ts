@@ -54,7 +54,7 @@ test('creates the TypeScript project files and resolves workspace dependencies t
     build: 'webview build src/main.ts --asset src/index.html',
   });
   expect(manifest.dependencies['@webviewjs/webview']).toBe('latest');
-  expect(manifest.engines.node).toBe('>=24');
+  expect(manifest.engines.node).toBe('>=22');
 
   const main = await readFile(join(target, 'src/main.ts'), 'utf8');
   expect(main).toMatch(/async function main\(\)/);

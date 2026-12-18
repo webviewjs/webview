@@ -1,4 +1,4 @@
-import { readFile } from 'node:fs/promises';
+import { readFile, readdir } from 'node:fs/promises';
 import { expect, test } from 'bun:test';
 
 test('tray example demonstrates close-to-tray behavior with a retained tray icon', async () => {
@@ -61,4 +61,17 @@ test('package README and hosted docs document current entry points and API behav
   expect(applicationApi).toMatch(/app\.on\('custom-menu-click'/u);
   expect(quickStart).toMatch(/Keep references to objects/u);
   expect(quickStart).toMatch(/BrowserWindow.*Webview.*TrayIcon/su);
+});
+
+test('the main package and every native platform package declare Node.js 22 as the minimum', async () => {
+  const manifest = JSON.parse(await readFile(new URL('../../package.json', import.meta.url), 'utf8'));
+  expect(manifest.engines.node).toBe('>=22');
+
+  const npmRoot = new URL('../../npm/', import.meta.url);
+  const platforms = (await readdir(npmRoot, { withFileTypes: true })).filter((entry) => entry.isDirectory());
+  expect(platforms).toHaveLength(manifest.napi.targets.length);
+  for (const platform of platforms) {
+    const platformManifest = JSON.parse(await readFile(new URL(`${platform.name}/package.json`, npmRoot), 'utf8'));
+    expect(platformManifest.engines.node).toBe(manifest.engines.node);
+  }
 });
