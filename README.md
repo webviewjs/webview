@@ -8,6 +8,9 @@ WebviewJS is a typed JavaScript binding for building desktop applications with t
 
 This repository contains the published package, its documentation site, runnable examples, and the tooling used to develop them.
 
+> [!NOTE]
+> WebviewJS includes a modified copy of [Tao](https://github.com/tauri-apps/tao) in [`crates/tao`](./crates/tao). We preserved its original Git history and authorship, so Tao contributors also appear in this repository's contributor list. Tao retains its own [Apache-2.0 license](./crates/tao/LICENSE).
+
 [Documentation](https://webview.js.org) · [npm package](https://www.npmjs.com/package/@webviewjs/webview) · [Examples](https://github.com/webviewjs/webview/tree/main/apps/examples) · [Issues](https://github.com/webviewjs/webview/issues)
 
 ![WebviewJS preview](https://github.com/webviewjs/webview/raw/main/assets/preview.webp)
