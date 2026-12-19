@@ -59,7 +59,7 @@ for (const runtime of ['node', 'bun']) {
             expect(roots).toBeGreaterThanOrEqual(1);
             expect(ticks).toBeGreaterThanOrEqual(2);
           } else if (scenario === 'scheduling') {
-            // Node.js pumps from its own event loop; Bun keeps the polling fallback.
+            // Node.js pumps from its own event loop; Bun exercises explicit timer mode.
             expect(result.waited).toBe(runtime === 'node');
             if (runtime === 'node') {
               expect(result.idlePumpsPerSecond).toBeLessThan(5);

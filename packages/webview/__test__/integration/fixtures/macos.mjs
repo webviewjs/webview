@@ -5,6 +5,7 @@ import { setTimeout as delay } from 'node:timers/promises';
 const require = createRequire(import.meta.url);
 const { Application } = require('../../../dist/index.js');
 const app = new Application();
+const eventLoop = process.versions.bun ? 'timer' : 'auto';
 const windows = [];
 const views = [];
 
@@ -24,7 +25,7 @@ try {
   // Match CanvasWindowManager, including the unreferenced 50ms pump.
   const keepAlive = setInterval(() => {}, 1000);
   try {
-    await app.whenReady({ interval: 50, ref: false });
+    await app.whenReady({ eventLoop, interval: 50, ref: false });
     if (process.argv[2] === 'scheduling') {
       // Count pumps and note whether the native integration supplied a wait timeout.
       let pumps = 0;
@@ -164,7 +165,7 @@ try {
         check(app.pumpEvents(), 'repeated external pump stopped early');
         await delay(50);
       }
-      app.run({ interval: 50, ref: false });
+      app.run({ eventLoop, interval: 50, ref: false });
       // Only manipulate native windows after unaided navigation has passed.
       for (const win of windows) {
         win.setSize(460, 300, true);

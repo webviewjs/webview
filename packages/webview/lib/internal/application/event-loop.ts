@@ -1,6 +1,6 @@
 import type { ApplicationRunOptions } from '../../../js-bindings';
 
-/** An open native event loop integration that calls back before each libuv poll. */
+/** An open native event loop integration that schedules the pump on libuv. */
 export interface NativeEventLoop {
   /** Whether the integration keeps the JavaScript runtime alive. */
   setKeepAlive(keepAlive: boolean): void;
@@ -10,7 +10,7 @@ export interface NativeEventLoop {
 
 /**
  * Opens a native integration that calls `onPrepare` with the longest time in milliseconds the
- * pump may wait, or returns `null` when the runtime or platform has none.
+ * pump may wait (zero for a non-blocking pump), or returns `null` when the runtime or platform has none.
  */
 export type NativeEventLoopFactory = (
   onPrepare: (timeoutMs: number) => void,

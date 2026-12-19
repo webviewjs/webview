@@ -8,6 +8,9 @@ Build desktop applications with JavaScript and the webview already provided by t
 
 WebviewJS is a typed N-API binding built on [`tao`](https://github.com/tauri-apps/tao) and [`wry`](https://github.com/tauri-apps/wry). It works with Node.js, Bun, and Deno without bundling a browser engine.
 
+> [!NOTE]
+> The default event pump uses libuv if the host exports the required functions. If a runtime exports libuv stubs that crash when invoked (such as some Bun versions), use `app.whenReady({ eventLoop: 'timer' })` or `app.run({ eventLoop: 'timer' })`.
+
 [Documentation](https://webview.js.org) · [Quick start](https://webview.js.org/getting-started/quick-start) · [API](https://webview.js.org/api/application) · [Examples](https://github.com/webviewjs/webview/tree/main/apps/examples)
 
 ![WebviewJS preview](https://github.com/webviewjs/webview/raw/main/assets/preview.webp)

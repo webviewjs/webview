@@ -10,11 +10,11 @@ import type { ApplicationEvent, IpcMessage } from '../js-bindings';
 declare module '../js-bindings' {
   interface Application extends EventEmitter<NodeEventMap<ApplicationEventMap>> {
     /**
-     * Starts pumping native application events. On macOS under Node.js the pump runs from
-     * Node's event loop and sleeps until native or Node.js work arrives. Elsewhere it polls
-     * on a timer. Calls made while the event pump is already running do nothing.
+     * Starts pumping native application events. If the host exports the required libuv
+     * functions, the pump runs from libuv. On macOS it waits for work; elsewhere it polls
+     * with a native libuv timer. Hosts without those symbols use a JavaScript timer. Calls made while the event pump is already running do nothing.
      * @param options `eventLoop` picks the scheduling: `"auto"` (default), `"native"` or
-     * `"timer"`. `interval` is the timer's polling interval in milliseconds (default `16`) and
+     * `"timer"`. `interval` is the JavaScript timer's polling interval in milliseconds (default `16`) and
      * `ref` whether pumping keeps the process alive (default `true`).
      * @throws TypeError when `eventLoop` is not a known mode.
      * @throws Error when `eventLoop` is `"native"` and the integration is unavailable.

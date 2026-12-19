@@ -33,14 +33,14 @@ app.whenReady(options?: ApplicationWhenReadyOptions): Promise<void>
 app.isReady(): boolean
 ```
 
-| Method                   | Behavior                                                                                                                                                                                                               |
-| ------------------------ | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `run({ interval, ref })` | Starts pumping native events and returns immediately. Node.js on macOS pumps from its own event loop; other runtimes and platforms poll every `interval` ms (16 by default). A second call while pumping does nothing. |
-| `runSync()`              | Emits `ready` if needed, then enters the native event loop and blocks JavaScript until the application exits.                                                                                                          |
-| `stop()`                 | Stops the event pump. Native windows remain open and resources remain allocated.                                                                                                                                       |
-| `pumpEvents(timeoutMs?)` | Processes one batch and returns `true` while active, `false` after exit. Without `timeoutMs` it never blocks. On macOS, a timeout makes it sleep until JavaScript ran, Node.js has I/O ready, or the timeout passes.   |
-| `whenReady()`            | Resolves after the first pump emits `ready`; starts `run()` by default.                                                                                                                                                |
-| `isReady()`              | Reports whether readiness has been reached by a pump or `runSync()`.                                                                                                                                                   |
+| Method                              | Behavior                                                                                                                                                                                                             |
+| ----------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `run({ interval, ref, eventLoop })` | Starts pumping native events and returns immediately. Hosts exporting the required libuv symbols pump from libuv; others use a JavaScript timer. A second call while pumping does nothing.                           |
+| `runSync()`                         | Emits `ready` if needed, then enters the native event loop and blocks JavaScript until the application exits.                                                                                                        |
+| `stop()`                            | Stops the event pump. Native windows remain open and resources remain allocated.                                                                                                                                     |
+| `pumpEvents(timeoutMs?)`            | Processes one batch and returns `true` while active, `false` after exit. Without `timeoutMs` it never blocks. On macOS, a timeout makes it sleep until JavaScript ran, Node.js has I/O ready, or the timeout passes. |
+| `whenReady()`                       | Resolves after the first pump emits `ready`; starts `run()` by default.                                                                                                                                              |
+| `isReady()`                         | Reports whether readiness has been reached by a pump or `runSync()`.                                                                                                                                                 |
 
 `ApplicationRunOptions`:
 
@@ -52,7 +52,7 @@ interface ApplicationRunOptions {
 }
 ```
 
-`eventLoop: 'auto'` pumps from Node's event loop where that is supported and polls on the timer elsewhere. `'native'` throws an `Error` when the integration is unavailable instead of falling back. `'timer'` always polls on the timer, which can help when comparing behavior or working around a problem in the native integration. Any other value throws a `TypeError`.
+`eventLoop: 'auto'` uses libuv whenever the required symbols exist, without checking the runtime name. `'native'` throws an `Error` when the integration is unavailable instead of falling back. `'timer'` always uses a JavaScript timer. Use it if the host exports libuv stubs or incompatible functions, which may crash when called. Any other value throws a `TypeError`.
 
 When `ref` is `false`, the pump does not keep the process alive, like a timer after `unref()`. Deno 2.8 and newer provide Node-style timer handles; on earlier Deno 2 releases, keep the default `ref: true`.
 

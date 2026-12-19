@@ -3953,6 +3953,7 @@ dependencies = [
  "dpi",
  "futures-lite",
  "image",
+ "libc",
  "muda",
  "napi",
  "napi-build",

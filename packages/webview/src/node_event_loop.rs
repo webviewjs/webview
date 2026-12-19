@@ -1,6 +1,6 @@
 //! Drives the native event pump from the host's libuv loop instead of a JavaScript timer.
 //!
-//! Node.js blocks its main thread in libuv's poll, and AppKit only notices its own events while
+//! On macOS, Node.js blocks its main thread in libuv's poll, and AppKit only notices its own events while
 //! the main run loop waits. Neither loop can wait on the other's wake sources directly, so the
 //! GUI loop becomes the place where the thread sleeps:
 //!
@@ -11,6 +11,10 @@
 //! - An unreferenced `uv_idle` handle is active from the end of that callback until the next
 //!   one starts. Active idle handles make libuv poll with a zero timeout, so libuv never sleeps
 //!   on its own and the pump stays the only blocking point.
+//!
+//! On other platforms Tao's existing pump is non-blocking. A repeating native libuv timer
+//! invokes it at 16 ms intervals, without creating a JavaScript timer. In particular, Windows'
+//! IOCP backend has no pollable backend file descriptor to watch from the GUI loop.
 //!
 //! This never calls `uv_run`, so libuv is not re-entered. Calls go through `napi_make_callback`,
 //! which drains `process.nextTick` callbacks and microtasks when it returns, as it does for
@@ -58,7 +62,6 @@ pub(crate) fn clear_js_dispatch() {
 /// Internal to the JavaScript layer, which is why the exported name starts with an underscore.
 #[napi(js_name = "_NodeEventLoop")]
 pub struct NodeEventLoop {
-  #[cfg(target_os = "macos")]
   integration: std::rc::Rc<platform::Integration>,
 }
 
@@ -67,63 +70,41 @@ impl NodeEventLoop {
   /// Whether this platform and host process support native event loop integration.
   #[napi]
   pub fn is_supported() -> bool {
-    #[cfg(target_os = "macos")]
-    {
-      platform::Uv::get().is_some()
-    }
-    #[cfg(not(target_os = "macos"))]
-    {
-      false
-    }
+    platform::Uv::get().is_some()
   }
 
   #[napi(constructor)]
   pub fn new(env: Env, on_prepare: Function<f64, ()>, keep_alive: bool) -> Result<Self> {
-    #[cfg(target_os = "macos")]
-    {
-      let integration = platform::Integration::start(env, on_prepare, keep_alive)?;
-      Ok(Self { integration })
-    }
-    #[cfg(not(target_os = "macos"))]
-    {
-      let _ = (env, on_prepare, keep_alive);
-      Err(Error::new(
-        Status::GenericFailure,
-        "Native event loop integration is not supported on this platform",
-      ))
-    }
+    let integration = platform::Integration::start(env, on_prepare, keep_alive)?;
+    Ok(Self { integration })
   }
 
   /// Whether the integration keeps the Node.js process alive while it is open.
   #[napi]
   pub fn set_keep_alive(&self, keep_alive: bool) {
-    #[cfg(target_os = "macos")]
     self.integration.set_keep_alive(keep_alive);
-    #[cfg(not(target_os = "macos"))]
-    let _ = keep_alive;
   }
 
   /// Stops calling the callback and releases the libuv handles. Further calls do nothing.
   #[napi]
   pub fn close(&self) {
-    #[cfg(target_os = "macos")]
     self.integration.close();
   }
 }
 
-#[cfg(target_os = "macos")]
 impl Drop for NodeEventLoop {
   fn drop(&mut self) {
     self.integration.close();
   }
 }
 
-#[cfg(target_os = "macos")]
 mod platform {
+  #[cfg(target_os = "macos")]
+  use std::cell::RefCell;
   use std::{
     alloc::{self, Layout},
-    cell::{Cell, RefCell},
-    ffi::{c_char, c_int, c_void, CStr},
+    cell::Cell,
+    ffi::{c_int, c_void, CStr},
     ptr,
     rc::Rc,
     sync::OnceLock,
@@ -136,34 +117,91 @@ mod platform {
   type UvCallback = unsafe extern "C" fn(handle: *mut UvHandle);
 
   // Values of libuv's public `uv_handle_type` enumeration.
+  #[cfg(target_os = "macos")]
   const UV_IDLE: c_int = 6;
-  const UV_PREPARE: c_int = 9;
+  #[cfg(target_os = "macos")]
+  const PUMP_HANDLE_TYPE: c_int = 9; // UV_PREPARE
+  #[cfg(not(target_os = "macos"))]
+  const PUMP_HANDLE_TYPE: c_int = 13; // UV_TIMER
+  #[cfg(not(target_os = "macos"))]
+  const POLL_INTERVAL_MS: u64 = 16;
 
-  extern "C" {
-    fn dlsym(handle: *mut c_void, symbol: *const c_char) -> *mut c_void;
+  #[cfg(unix)]
+  fn resolve_uv() -> Option<Uv> {
+    Uv::resolve(|symbol| {
+      // SAFETY: RTLD_DEFAULT searches the host's exported symbols.
+      let address = unsafe { libc::dlsym(libc::RTLD_DEFAULT, symbol.as_ptr()) };
+      (!address.is_null()).then_some(address)
+    })
   }
 
-  // `RTLD_DEFAULT` from <dlfcn.h> on Darwin.
-  const RTLD_DEFAULT: *mut c_void = -2isize as *mut c_void;
+  #[cfg(windows)]
+  fn resolve_uv() -> Option<Uv> {
+    use windows_sys::Win32::{
+      Foundation::HMODULE,
+      System::{
+        LibraryLoader::{GetModuleHandleW, GetProcAddress},
+        ProcessStatus::K32EnumProcessModules,
+        Threading::GetCurrentProcess,
+      },
+    };
 
-  fn lookup(symbol: &CStr) -> Option<*mut c_void> {
-    // SAFETY: The name is NUL-terminated, and RTLD_DEFAULT searches every loaded image.
-    let address = unsafe { dlsym(RTLD_DEFAULT, symbol.as_ptr()) };
-    (!address.is_null()).then_some(address)
+    // The executable is first (official Node builds export libuv from node.exe).
+    // Embedded hosts can also export the functions from a loaded DLL. Resolve the entire
+    // table from one image instead of mixing functions from different libuv builds.
+    let resolve = |module: HMODULE| {
+      if module == 0 {
+        return None;
+      }
+      Uv::resolve(|symbol| unsafe {
+        GetProcAddress(module, symbol.as_ptr().cast()).map(|address| address as *mut c_void)
+      })
+    };
+    if let Some(uv) = resolve(unsafe { GetModuleHandleW(ptr::null()) }) {
+      return Some(uv);
+    }
+
+    let mut modules: Vec<HMODULE> = vec![0; 64];
+    loop {
+      let mut needed = 0;
+      let bytes = u32::try_from(modules.len() * std::mem::size_of::<HMODULE>()).ok()?;
+      // SAFETY: The buffer is writable for `bytes` bytes and belongs to this process.
+      if unsafe {
+        K32EnumProcessModules(
+          GetCurrentProcess(),
+          modules.as_mut_ptr(),
+          bytes,
+          &mut needed,
+        )
+      } == 0
+      {
+        return None;
+      }
+      let count = needed as usize / std::mem::size_of::<HMODULE>();
+      if count <= modules.len() {
+        return modules[..count].iter().copied().find_map(resolve);
+      }
+      modules.resize(count, 0);
+    }
+  }
+
+  #[cfg(not(any(unix, windows)))]
+  fn resolve_uv() -> Option<Uv> {
+    None
   }
 
   /// Declares the table of libuv functions and a resolver that fills it from the host process.
   macro_rules! uv_functions {
-    ($($field:ident = $symbol:literal: fn($($argument:ty),*) $(-> $result:ty)?;)*) => {
+    ($($(#[$meta:meta])* $field:ident = $symbol:literal: fn($($argument:ty),*) $(-> $result:ty)?;)*) => {
       /// libuv functions exported by the host executable.
       pub(super) struct Uv {
-        $($field: unsafe extern "C" fn($($argument),*) $(-> $result)?,)*
+        $($(#[$meta])* $field: unsafe extern "C" fn($($argument),*) $(-> $result)?,)*
       }
 
       impl Uv {
-        fn resolve() -> Option<Uv> {
+        fn resolve(lookup: impl Fn(&CStr) -> Option<*mut c_void>) -> Option<Uv> {
           Some(Uv {
-            $($field: {
+            $($(#[$meta])* $field: {
               let address = lookup($symbol)?;
               // SAFETY: The address is the libuv function of this name, whose C signature
               // matches the declared type. libuv keeps these signatures stable across 1.x.
@@ -183,23 +221,37 @@ mod platform {
     handle_size = c"uv_handle_size": fn(c_int) -> usize;
     handle_set_data = c"uv_handle_set_data": fn(*mut UvHandle, *mut c_void);
     handle_get_data = c"uv_handle_get_data": fn(*const UvHandle) -> *mut c_void;
-    prepare_init = c"uv_prepare_init": fn(*mut UvLoop, *mut UvHandle) -> c_int;
+    #[cfg(target_os = "macos")]
+    pump_init = c"uv_prepare_init": fn(*mut UvLoop, *mut UvHandle) -> c_int;
+    #[cfg(target_os = "macos")]
     prepare_start = c"uv_prepare_start": fn(*mut UvHandle, UvCallback) -> c_int;
-    prepare_stop = c"uv_prepare_stop": fn(*mut UvHandle) -> c_int;
+    #[cfg(target_os = "macos")]
+    pump_stop = c"uv_prepare_stop": fn(*mut UvHandle) -> c_int;
+    #[cfg(target_os = "macos")]
     idle_init = c"uv_idle_init": fn(*mut UvLoop, *mut UvHandle) -> c_int;
+    #[cfg(target_os = "macos")]
     idle_start = c"uv_idle_start": fn(*mut UvHandle, UvCallback) -> c_int;
+    #[cfg(target_os = "macos")]
     idle_stop = c"uv_idle_stop": fn(*mut UvHandle) -> c_int;
+    #[cfg(not(target_os = "macos"))]
+    pump_init = c"uv_timer_init": fn(*mut UvLoop, *mut UvHandle) -> c_int;
+    #[cfg(not(target_os = "macos"))]
+    timer_start = c"uv_timer_start": fn(*mut UvHandle, UvCallback, u64, u64) -> c_int;
+    #[cfg(not(target_os = "macos"))]
+    pump_stop = c"uv_timer_stop": fn(*mut UvHandle) -> c_int;
     close = c"uv_close": fn(*mut UvHandle, Option<UvCallback>);
     uv_ref = c"uv_ref": fn(*mut UvHandle);
     uv_unref = c"uv_unref": fn(*mut UvHandle);
+    #[cfg(target_os = "macos")]
     backend_fd = c"uv_backend_fd": fn(*const UvLoop) -> c_int;
+    #[cfg(target_os = "macos")]
     backend_timeout = c"uv_backend_timeout": fn(*const UvLoop) -> c_int;
   }
 
   impl Uv {
     pub(super) fn get() -> Option<&'static Uv> {
       static UV: OnceLock<Option<Uv>> = OnceLock::new();
-      UV.get_or_init(Uv::resolve).as_ref()
+      UV.get_or_init(resolve_uv).as_ref()
     }
 
     fn handle_layout(&self, handle_type: c_int) -> Layout {
@@ -210,16 +262,19 @@ mod platform {
     }
   }
 
-  /// State shared by the JavaScript object, both libuv handles and the environment cleanup hook.
+  /// State shared by the JavaScript object, its libuv handles and the environment cleanup hook.
   /// Each of them holds a strong reference, so it outlives whichever is released last.
   pub(super) struct Integration {
     env: sys::napi_env,
     uv: &'static Uv,
+    #[cfg(target_os = "macos")]
     uv_loop: *mut UvLoop,
-    prepare: *mut UvHandle,
-    idle: *mut UvHandle,
+    pump: *mut UvHandle,
+    #[cfg(target_os = "macos")]
+    idle: Cell<*mut UvHandle>,
     callback: Cell<sys::napi_ref>,
     async_context: Cell<sys::napi_async_context>,
+    #[cfg(target_os = "macos")]
     wake_source: RefCell<Option<WakeSource>>,
     cleanup_hook_data: Cell<*const Integration>,
     closed: Cell<bool>,
@@ -244,17 +299,26 @@ mod platform {
         unsafe { sys::napi_get_uv_event_loop(raw_env, &mut uv_loop) },
         "Failed to get the libuv event loop"
       )?;
-      // SAFETY: The loop belongs to this environment and outlives it.
-      let backend_fd = unsafe { (uv.backend_fd)(uv_loop) };
-      if uv_loop.is_null() || backend_fd < 0 {
+      if uv_loop.is_null() {
         return Err(Error::new(
           Status::GenericFailure,
-          "The libuv event loop has no pollable backend file descriptor",
+          "The host returned a null libuv event loop",
         ));
       }
+      #[cfg(target_os = "macos")]
+      let wake_source = {
+        // SAFETY: The loop belongs to this environment and outlives it.
+        let fd = unsafe { (uv.backend_fd)(uv_loop) };
+        if fd < 0 {
+          return Err(Error::new(
+            Status::GenericFailure,
+            "The libuv event loop has no pollable backend file descriptor",
+          ));
+        }
+        WakeSource::new(fd)?
+      };
 
-      let wake_source = WakeSource::new(backend_fd)?;
-
+      let resource_name = env.create_string("WebviewEventLoop")?;
       let mut callback = ptr::null_mut();
       check_status!(
         unsafe { sys::napi_create_reference(raw_env, on_prepare.value().value, 1, &mut callback) },
@@ -262,7 +326,6 @@ mod platform {
       )?;
 
       let mut async_context = ptr::null_mut();
-      let resource_name = env.create_string("WebviewEventLoop")?;
       let status = unsafe {
         sys::napi_async_init(
           raw_env,
@@ -279,33 +342,64 @@ mod platform {
         ));
       }
 
-      let prepare = allocate_handle(uv.handle_layout(UV_PREPARE));
-      let idle = allocate_handle(uv.handle_layout(UV_IDLE));
+      let pump_layout = uv.handle_layout(PUMP_HANDLE_TYPE);
+      let pump = allocate_handle(pump_layout);
+      // SAFETY: The handle is a correctly sized and aligned allocation for this loop.
+      let status = unsafe { (uv.pump_init)(uv_loop, pump) };
+      if status != 0 {
+        unsafe {
+          alloc::dealloc(pump.cast(), pump_layout);
+          sys::napi_delete_reference(raw_env, callback);
+          sys::napi_async_destroy(raw_env, async_context);
+        }
+        return Err(uv_error("initialize pump handle", status));
+      }
+
       let integration = Rc::new(Integration {
         env: raw_env,
         uv,
+        #[cfg(target_os = "macos")]
         uv_loop,
-        prepare,
-        idle,
+        pump,
+        #[cfg(target_os = "macos")]
+        idle: Cell::new(ptr::null_mut()),
         callback: Cell::new(callback),
         async_context: Cell::new(async_context),
+        #[cfg(target_os = "macos")]
         wake_source: RefCell::new(Some(wake_source)),
         cleanup_hook_data: Cell::new(ptr::null()),
         closed: Cell::new(false),
       });
 
-      // SAFETY: The handles are zeroed, correctly sized allocations owned by this integration
-      // until their close callbacks run. Initialising them cannot fail for a live loop.
+      // SAFETY: The initialised handle retains the integration until its close callback.
       unsafe {
-        (uv.prepare_init)(uv_loop, prepare);
-        (uv.idle_init)(uv_loop, idle);
-        (uv.handle_set_data)(
-          prepare,
-          Rc::into_raw(Rc::clone(&integration)) as *mut c_void,
-        );
-        (uv.handle_set_data)(idle, Rc::into_raw(Rc::clone(&integration)) as *mut c_void);
-        (uv.uv_unref)(idle);
-        (uv.prepare_start)(prepare, on_prepare_callback);
+        (uv.handle_set_data)(pump, Rc::into_raw(Rc::clone(&integration)) as *mut c_void);
+      }
+
+      #[cfg(target_os = "macos")]
+      {
+        let idle_layout = uv.handle_layout(UV_IDLE);
+        let idle = allocate_handle(idle_layout);
+        let status = unsafe { (uv.idle_init)(uv_loop, idle) };
+        if status != 0 {
+          unsafe { alloc::dealloc(idle.cast(), idle_layout) };
+          integration.close();
+          return Err(uv_error("initialize idle handle", status));
+        }
+        integration.idle.set(idle);
+        unsafe {
+          (uv.handle_set_data)(idle, Rc::into_raw(Rc::clone(&integration)) as *mut c_void);
+          (uv.uv_unref)(idle);
+        }
+      }
+
+      #[cfg(target_os = "macos")]
+      let status = unsafe { (uv.prepare_start)(pump, on_pump_callback) };
+      #[cfg(not(target_os = "macos"))]
+      let status = unsafe { (uv.timer_start)(pump, on_pump_callback, 0, POLL_INTERVAL_MS) };
+      if status != 0 {
+        integration.close();
+        return Err(uv_error("start pump handle", status));
       }
       integration.set_keep_alive(keep_alive);
 
@@ -332,12 +426,12 @@ mod platform {
       if self.closed.get() {
         return;
       }
-      // SAFETY: The prepare handle is initialised and not closing.
+      // SAFETY: The pump handle is initialised and not closing.
       unsafe {
         if keep_alive {
-          (self.uv.uv_ref)(self.prepare);
+          (self.uv.uv_ref)(self.pump);
         } else {
-          (self.uv.uv_unref)(self.prepare);
+          (self.uv.uv_unref)(self.pump);
         }
       }
     }
@@ -371,39 +465,47 @@ mod platform {
       if self.closed.replace(true) {
         return;
       }
+      #[cfg(target_os = "macos")]
       self.wake_source.borrow_mut().take();
       // SAFETY: The handles are initialised and closed only here. Their close callbacks free
       // them and release the references stored in their data fields.
       unsafe {
-        (self.uv.prepare_stop)(self.prepare);
-        (self.uv.idle_stop)(self.idle);
-        (self.uv.close)(self.prepare, Some(on_prepare_closed));
-        (self.uv.close)(self.idle, Some(on_idle_closed));
+        (self.uv.pump_stop)(self.pump);
+        (self.uv.close)(self.pump, Some(on_pump_closed));
+        #[cfg(target_os = "macos")]
+        if !self.idle.get().is_null() {
+          (self.uv.idle_stop)(self.idle.get());
+          (self.uv.close)(self.idle.get(), Some(on_idle_closed));
+        }
       }
     }
 
-    fn on_prepare(&self) {
+    fn on_pump(&self) {
       if self.closed.get() {
         return;
       }
 
-      // SAFETY: The handles are initialised and not closing.
-      let timeout = unsafe {
-        // The idle handle would make the backend timeout zero, so stop it before reading it.
-        (self.uv.idle_stop)(self.idle);
-        (self.uv.backend_timeout)(self.uv_loop)
-      };
-      if let Some(wake_source) = self.wake_source.borrow().as_ref() {
-        wake_source.arm();
-      }
+      #[cfg(target_os = "macos")]
+      {
+        // SAFETY: The handles are initialised and not closing.
+        let timeout = unsafe {
+          // The idle handle would make the backend timeout zero, so stop it before reading it.
+          (self.uv.idle_stop)(self.idle.get());
+          (self.uv.backend_timeout)(self.uv_loop)
+        };
+        if let Some(wake_source) = self.wake_source.borrow().as_ref() {
+          wake_source.arm();
+        }
 
-      self.call_javascript(timeout);
+        self.call_javascript(timeout);
 
-      // The callback may have closed the integration.
-      if !self.closed.get() {
-        // SAFETY: The idle handle is initialised and not closing.
-        unsafe { (self.uv.idle_start)(self.idle, on_idle_callback) };
+        // The callback may have closed the integration.
+        if !self.closed.get() {
+          unsafe { (self.uv.idle_start)(self.idle.get(), on_idle_callback) };
+        }
       }
+      #[cfg(not(target_os = "macos"))]
+      self.call_javascript(0);
     }
 
     fn call_javascript(&self, timeout: c_int) {
@@ -456,6 +558,13 @@ mod platform {
     }
   }
 
+  fn uv_error(operation: &str, status: c_int) -> Error {
+    Error::new(
+      Status::GenericFailure,
+      format!("Failed to {operation}: libuv returned {status}"),
+    )
+  }
+
   fn allocate_handle(layout: Layout) -> *mut UvHandle {
     // SAFETY: libuv handle layouts are never zero-sized.
     let handle = unsafe { alloc::alloc_zeroed(layout) };
@@ -470,24 +579,26 @@ mod platform {
     Rc::from_raw((uv.handle_get_data)(handle) as *const Integration)
   }
 
-  unsafe extern "C" fn on_prepare_callback(handle: *mut UvHandle) {
+  unsafe extern "C" fn on_pump_callback(handle: *mut UvHandle) {
     let Some(uv) = Uv::get() else {
       return;
     };
     // SAFETY: The data field holds a reference that lives until the handle's close callback.
     let integration = &*((uv.handle_get_data)(handle) as *const Integration);
-    integration.on_prepare();
+    integration.on_pump();
   }
 
+  #[cfg(target_os = "macos")]
   unsafe extern "C" fn on_idle_callback(_handle: *mut UvHandle) {}
 
-  unsafe extern "C" fn on_prepare_closed(handle: *mut UvHandle) {
+  unsafe extern "C" fn on_pump_closed(handle: *mut UvHandle) {
     if let Some(uv) = Uv::get() {
       drop(take_handle_reference(uv, handle));
-      alloc::dealloc(handle.cast(), uv.handle_layout(UV_PREPARE));
+      alloc::dealloc(handle.cast(), uv.handle_layout(PUMP_HANDLE_TYPE));
     }
   }
 
+  #[cfg(target_os = "macos")]
   unsafe extern "C" fn on_idle_closed(handle: *mut UvHandle) {
     if let Some(uv) = Uv::get() {
       drop(take_handle_reference(uv, handle));
@@ -502,108 +613,115 @@ mod platform {
     integration.close_handles();
   }
 
-  /// Wakes the main run loop when libuv's backend file descriptor becomes readable.
-  ///
-  /// libuv's kqueue descriptor is readable while it has pending events. `CFFileDescriptor`
-  /// watches it from Core Foundation's own manager thread and signals a run loop source on the
-  /// main thread, whose callout ends a waiting pump.
-  struct WakeSource {
-    descriptor: CFFileDescriptorRef,
-    source: CFRunLoopSourceRef,
-  }
+  #[cfg(target_os = "macos")]
+  use macos::WakeSource;
 
-  impl WakeSource {
-    fn new(fd: c_int) -> Result<Self> {
-      // SAFETY: The callback ignores its arguments, and no context is needed.
-      unsafe {
-        let descriptor =
-          CFFileDescriptorCreate(ptr::null(), fd, false, on_backend_readable, ptr::null());
-        if descriptor.is_null() {
-          return Err(Error::new(
-            Status::GenericFailure,
-            "Failed to watch the libuv backend file descriptor",
-          ));
-        }
-        let source = CFFileDescriptorCreateRunLoopSource(ptr::null(), descriptor, 0);
-        if source.is_null() {
-          CFFileDescriptorInvalidate(descriptor);
-          CFRelease(descriptor.cast());
-          return Err(Error::new(
-            Status::GenericFailure,
-            "Failed to create a run loop source for the libuv backend",
-          ));
-        }
-        // The default mode only: inside a modal or tracking loop the pump cannot return to
-        // libuv anyway, so waking it there would only repeat work.
-        CFRunLoopAddSource(CFRunLoopGetMain(), source, kCFRunLoopDefaultMode);
-        Ok(Self { descriptor, source })
-      }
-    }
-
-    /// Requests one notification. Core Foundation disables the callback after it fires.
-    fn arm(&self) {
-      super::BACKEND_READY.with(|ready| ready.set(false));
-      // SAFETY: The descriptor is valid until `drop`.
-      unsafe {
-        CFFileDescriptorEnableCallBacks(self.descriptor, K_CF_FILE_DESCRIPTOR_READ_CALLBACK)
-      };
-    }
-  }
-
-  impl Drop for WakeSource {
-    fn drop(&mut self) {
-      // SAFETY: Both objects were created in `new` and are released only here. The descriptor
-      // does not own libuv's file descriptor.
-      unsafe {
-        CFRunLoopSourceInvalidate(self.source);
-        CFRelease(self.source.cast());
-        CFFileDescriptorInvalidate(self.descriptor);
-        CFRelease(self.descriptor.cast());
-      }
-    }
-  }
-
-  extern "C" fn on_backend_readable(
-    _descriptor: CFFileDescriptorRef,
-    _callback_types: CFOptionFlags,
-    _info: *mut c_void,
-  ) {
-    // libuv reads the events itself. The flag makes the pump return at its next idle point,
-    // whether this callout woke the run loop or ran before it went to sleep.
-    super::BACKEND_READY.with(|ready| ready.set(true));
-  }
-
-  type CFFileDescriptorRef = *mut c_void;
-  type CFRunLoopSourceRef = *mut c_void;
-  type CFRunLoopRef = *mut c_void;
-  type CFStringRef = *const c_void;
-  type CFOptionFlags = std::ffi::c_ulong;
-  type CFIndex = std::ffi::c_long;
-  type CFFileDescriptorCallBack = extern "C" fn(CFFileDescriptorRef, CFOptionFlags, *mut c_void);
-
-  const K_CF_FILE_DESCRIPTOR_READ_CALLBACK: CFOptionFlags = 1;
-
-  #[link(name = "CoreFoundation", kind = "framework")]
-  extern "C" {
-    static kCFRunLoopDefaultMode: CFStringRef;
-
-    fn CFFileDescriptorCreate(
-      allocator: *const c_void,
-      fd: c_int,
-      close_on_invalidate: bool,
-      callout: CFFileDescriptorCallBack,
-      context: *const c_void,
-    ) -> CFFileDescriptorRef;
-    fn CFFileDescriptorEnableCallBacks(descriptor: CFFileDescriptorRef, types: CFOptionFlags);
-    fn CFFileDescriptorCreateRunLoopSource(
-      allocator: *const c_void,
+  #[cfg(target_os = "macos")]
+  mod macos {
+    use super::*;
+    /// Wakes the main run loop when libuv's backend file descriptor becomes readable.
+    ///
+    /// libuv's kqueue descriptor is readable while it has pending events. `CFFileDescriptor`
+    /// watches it from Core Foundation's own manager thread and signals a run loop source on the
+    /// main thread, whose callout ends a waiting pump.
+    pub(super) struct WakeSource {
       descriptor: CFFileDescriptorRef,
-      order: CFIndex,
-    ) -> CFRunLoopSourceRef;
-    fn CFFileDescriptorInvalidate(descriptor: CFFileDescriptorRef);
-    fn CFRunLoopGetMain() -> CFRunLoopRef;
-    fn CFRunLoopAddSource(run_loop: CFRunLoopRef, source: CFRunLoopSourceRef, mode: CFStringRef);
-    fn CFRunLoopSourceInvalidate(source: CFRunLoopSourceRef);
-    fn CFRelease(object: *const c_void);
+      source: CFRunLoopSourceRef,
+    }
+
+    impl WakeSource {
+      pub(super) fn new(fd: c_int) -> Result<Self> {
+        // SAFETY: The callback ignores its arguments, and no context is needed.
+        unsafe {
+          let descriptor =
+            CFFileDescriptorCreate(ptr::null(), fd, false, on_backend_readable, ptr::null());
+          if descriptor.is_null() {
+            return Err(Error::new(
+              Status::GenericFailure,
+              "Failed to watch the libuv backend file descriptor",
+            ));
+          }
+          let source = CFFileDescriptorCreateRunLoopSource(ptr::null(), descriptor, 0);
+          if source.is_null() {
+            CFFileDescriptorInvalidate(descriptor);
+            CFRelease(descriptor.cast());
+            return Err(Error::new(
+              Status::GenericFailure,
+              "Failed to create a run loop source for the libuv backend",
+            ));
+          }
+          // The default mode only: inside a modal or tracking loop the pump cannot return to
+          // libuv anyway, so waking it there would only repeat work.
+          CFRunLoopAddSource(CFRunLoopGetMain(), source, kCFRunLoopDefaultMode);
+          Ok(Self { descriptor, source })
+        }
+      }
+
+      /// Requests one notification. Core Foundation disables the callback after it fires.
+      pub(super) fn arm(&self) {
+        super::super::BACKEND_READY.with(|ready| ready.set(false));
+        // SAFETY: The descriptor is valid until `drop`.
+        unsafe {
+          CFFileDescriptorEnableCallBacks(self.descriptor, K_CF_FILE_DESCRIPTOR_READ_CALLBACK)
+        };
+      }
+    }
+
+    impl Drop for WakeSource {
+      fn drop(&mut self) {
+        // SAFETY: Both objects were created in `new` and are released only here. The descriptor
+        // does not own libuv's file descriptor.
+        unsafe {
+          CFRunLoopSourceInvalidate(self.source);
+          CFRelease(self.source.cast());
+          CFFileDescriptorInvalidate(self.descriptor);
+          CFRelease(self.descriptor.cast());
+        }
+      }
+    }
+
+    extern "C" fn on_backend_readable(
+      _descriptor: CFFileDescriptorRef,
+      _callback_types: CFOptionFlags,
+      _info: *mut c_void,
+    ) {
+      // libuv reads the events itself. The flag makes the pump return at its next idle point,
+      // whether this callout woke the run loop or ran before it went to sleep.
+      super::super::BACKEND_READY.with(|ready| ready.set(true));
+    }
+
+    type CFFileDescriptorRef = *mut c_void;
+    type CFRunLoopSourceRef = *mut c_void;
+    type CFRunLoopRef = *mut c_void;
+    type CFStringRef = *const c_void;
+    type CFOptionFlags = std::ffi::c_ulong;
+    type CFIndex = std::ffi::c_long;
+    type CFFileDescriptorCallBack = extern "C" fn(CFFileDescriptorRef, CFOptionFlags, *mut c_void);
+
+    const K_CF_FILE_DESCRIPTOR_READ_CALLBACK: CFOptionFlags = 1;
+
+    #[link(name = "CoreFoundation", kind = "framework")]
+    extern "C" {
+      static kCFRunLoopDefaultMode: CFStringRef;
+
+      fn CFFileDescriptorCreate(
+        allocator: *const c_void,
+        fd: c_int,
+        close_on_invalidate: bool,
+        callout: CFFileDescriptorCallBack,
+        context: *const c_void,
+      ) -> CFFileDescriptorRef;
+      fn CFFileDescriptorEnableCallBacks(descriptor: CFFileDescriptorRef, types: CFOptionFlags);
+      fn CFFileDescriptorCreateRunLoopSource(
+        allocator: *const c_void,
+        descriptor: CFFileDescriptorRef,
+        order: CFIndex,
+      ) -> CFRunLoopSourceRef;
+      fn CFFileDescriptorInvalidate(descriptor: CFFileDescriptorRef);
+      fn CFRunLoopGetMain() -> CFRunLoopRef;
+      fn CFRunLoopAddSource(run_loop: CFRunLoopRef, source: CFRunLoopSourceRef, mode: CFStringRef);
+      fn CFRunLoopSourceInvalidate(source: CFRunLoopSourceRef);
+      fn CFRelease(object: *const c_void);
+    }
   }
 }

@@ -3,7 +3,7 @@ import { expect, jest, test } from 'bun:test';
 
 const require = createRequire(import.meta.url);
 const { Application } = require('../../dist/index.js');
-const { native } = require('../native/harness.ts');
+const { native, binding } = require('../native/harness.ts');
 
 function calls(application, name) {
   return native.application(application).calls.filter((call) => call.method === name);
@@ -152,7 +152,7 @@ test('whenReady resolves asynchronously when already ready and supports manual p
   }
 });
 
-test('whenReady eventLoop picks the timer, rejects native under Bun and rejects unknown modes', () => {
+test('whenReady eventLoop picks the timer, rejects native without symbols and rejects unknown modes', () => {
   jest.useFakeTimers();
   try {
     const timerApp = new Application();
@@ -168,6 +168,36 @@ test('whenReady eventLoop picks the timer, rejects native under Bun and rejects 
     expect(() => nativeApp.whenReady({ eventLoop: 'fast' })).toThrow(TypeError);
     expect(jest.getTimerCount()).toBe(0);
   } finally {
+    jest.useRealTimers();
+  }
+});
+
+test('auto trusts libuv symbol support even in the Bun test runtime', async () => {
+  jest.useFakeTimers();
+  const NativeLoop = binding._NodeEventLoop;
+  NativeLoop.supported = true;
+  const app = new Application();
+  try {
+    const ready = app.whenReady({ ref: false });
+    expect(NativeLoop.instances.length).toBe(1);
+    const loop = NativeLoop.instances[0];
+    expect(loop.keepAlive).toBe(false);
+    expect(jest.getTimerCount()).toBe(0);
+    loop.pump(0);
+    expect(calls(app, 'pumpEvents').map((call) => call.args)).toEqual([[0]]);
+    native.application(app).emit('ready');
+    await ready;
+    app.stop();
+    expect(loop.closed).toBe(true);
+
+    // An explicit timer bypasses the native constructor even when libuv is available.
+    app.run({ eventLoop: 'timer', interval: 5 });
+    expect(NativeLoop.instances.length).toBe(1);
+    expect(jest.getTimerCount()).toBe(1);
+  } finally {
+    app.stop();
+    NativeLoop.supported = false;
+    NativeLoop.instances.length = 0;
     jest.useRealTimers();
   }
 });
