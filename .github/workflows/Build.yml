@@ -381,6 +381,17 @@ jobs:
         shell: bash
         working-directory: packages/webview
 
+      - name: Test native libuv callbacks in Node
+        # Run only on native desktop targets, not cross-compiled addons.
+        if: >-
+          matrix.settings.target == 'x86_64-pc-windows-msvc' ||
+          matrix.settings.target == 'x86_64-unknown-linux-gnu' ||
+          matrix.settings.target == 'aarch64-apple-darwin'
+        env:
+          WEBVIEW_NATIVE_TESTS: '1'
+        run: bun test __test__/integration/libuv.test.ts
+        working-directory: packages/webview
+
       - name: Upload artifact
         uses: actions/upload-artifact@v4
         with:
@@ -451,6 +462,7 @@ jobs:
           bun run build --target x86_64-unknown-freebsd
           cargo clean
           bun run test
+          WEBVIEW_NATIVE_TESTS=1 bun test __test__/integration/libuv.test.ts
 
       - name: Run FreeBSD GTK/WebKitGTK smoke test
         run: |

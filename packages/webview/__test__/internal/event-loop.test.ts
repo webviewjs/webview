@@ -239,6 +239,22 @@ test('eventLoop "native" throws and starts no timer when the integration is unav
   }
 });
 
+test('auto propagates native initialization errors instead of falling back', () => {
+  jest.useFakeTimers();
+  try {
+    const loop = new ApplicationEventLoop(
+      () => true,
+      () => {
+        throw new Error('libuv initialization failed');
+      },
+    );
+    expect(() => loop.start()).toThrow('libuv initialization failed');
+    expect(jest.getTimerCount()).toBe(0);
+  } finally {
+    jest.useRealTimers();
+  }
+});
+
 test('unknown eventLoop values throw a TypeError, even while running', () => {
   const native = fakeNativeLoop();
   const loop = new ApplicationEventLoop(() => true, native.factory);

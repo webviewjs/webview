@@ -243,17 +243,37 @@ class Application {
   }
 }
 
-/**
- * Reports support like the real macOS addon. The runtime suite runs under Bun, which cannot
- * host the libuv integration, so constructing it is a test failure.
- */
+/** Fake libuv integration. Tests can opt into symbol support and deliver native callbacks. */
 class NodeEventLoop {
+  static instances: NodeEventLoop[] = [];
+  static supported = false;
+
   static isSupported(): boolean {
-    return true;
+    return this.supported;
   }
 
-  constructor() {
-    throw new Error('_NodeEventLoop must not be constructed when the runtime has no libuv loop');
+  closed = false;
+
+  constructor(
+    private readonly onPump: (timeoutMs: number) => void,
+    public keepAlive: boolean,
+  ) {
+    if (!NodeEventLoop.isSupported()) throw new Error('The fake host does not export libuv');
+    NodeEventLoop.instances.push(this);
+  }
+
+  pump(timeoutMs: number): void {
+    if (this.closed) throw new Error('The integration is closed');
+    this.onPump(timeoutMs);
+  }
+
+  setKeepAlive(keepAlive: boolean): void {
+    if (this.closed) throw new Error('The integration is closed');
+    this.keepAlive = keepAlive;
+  }
+
+  close(): void {
+    this.closed = true;
   }
 }
 

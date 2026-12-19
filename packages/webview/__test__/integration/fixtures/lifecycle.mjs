@@ -7,8 +7,8 @@ import { setTimeout as delay } from 'node:timers/promises';
 
 const require = createRequire(import.meta.url);
 const { Application } = require('../../../dist/index.js');
-// Bun has no libuv loop to attach to, so only Node.js can require the native integration.
-const eventLoop = process.versions.bun ? 'auto' : 'native';
+// Exercise the native Node integration and the explicit timer escape hatch under Bun.
+const eventLoop = process.versions.bun ? 'timer' : 'native';
 
 function check(value, message) {
   if (!value) throw new Error(message);

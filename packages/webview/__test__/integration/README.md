@@ -1,4 +1,10 @@
-# macOS native regressions
+# Native regressions
+
+## libuv callbacks
+
+After building the addon, run `WEBVIEW_NATIVE_TESTS=1 bun test __test__/integration/libuv.test.ts` on any native desktop target. It requires Node.js on PATH but no GUI session. It checks the real symbol table, callback delivery, shutdown and unref behavior.
+
+## macOS GUI regressions
 
 Build the local addon and TypeScript API, then opt into real GUI tests:
 
@@ -13,7 +19,8 @@ and real N-API addon, never the fake binding preload used by `runtime/` tests.
 They skip unless on macOS with `WEBVIEW_NATIVE_TESTS=1`.
 
 The parent Bun test process serves HTTP while a fresh main-thread Node or Bun
-child owns AppKit. A 25-second watchdog kills a blocked child; every child is
+child owns AppKit. Bun children explicitly select `eventLoop: 'timer'`; the
+Node children exercise native scheduling. A 25-second watchdog kills a blocked child; every child is
 reaped and the server is closed, including on assertion failures. Native
 resources and the application pump are explicitly disposed on normal exit.
 

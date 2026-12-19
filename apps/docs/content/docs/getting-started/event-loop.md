@@ -9,22 +9,23 @@ The native window system has its own event queue. WebviewJS processes it by call
 
 `app.run()` starts pumping native events and returns immediately. Timers, I/O, and promises keep running in the JavaScript event loop.
 
-How the pump is scheduled depends on the runtime and platform:
+How the pump is scheduled depends on the libuv functions exported by the host process:
 
-- **Node.js on macOS** pumps from Node's own event loop. Just before Node would wait for I/O, WebviewJS waits in the macOS run loop instead, with Node's next timer as the deadline. Either side can end the wait: a native event, a page message, Node I/O, or a due timer. An idle window does not wake the process on a fixed schedule.
-- **Everywhere else** (Bun, Deno, Windows and Linux), `run()` starts a JavaScript `setInterval` that pumps native events every 16 ms by default.
+- **macOS with libuv** waits in the macOS run loop just before libuv would wait for I/O. Either side can end the wait: a native event, a page message, libuv I/O, or a due timer. An idle window does not wake the process on a fixed schedule.
+- **Other platforms with libuv** use a native libuv timer to run Tao's non-blocking pump every 16 ms. This does not require a JavaScript timer, but still polls the window system.
+- **Hosts without the required libuv symbols** fall back to a JavaScript `setInterval` that pumps native events every 16 ms by default.
 
 ```js
-app.run({ interval: 16 }); // timer fallback: about 60 event-pump calls per second
+app.run();
 ```
 
-The `eventLoop` option overrides that choice. The default, `'auto'`, behaves as described above. `'native'` requires the Node.js integration and throws where it is unavailable. `'timer'` always uses the timer, even on macOS under Node.js:
+The default `eventLoop: 'auto'` selects the native integration based on symbols, regardless of runtime name. `'native'` requires those symbols and throws when they are missing. If a runtime exports incompatible or unimplemented libuv functions (as some Bun versions do), attempting native integration can throw or crash the process. Use `'timer'` explicitly on such runtimes:
 
 ```js
 await app.whenReady({ eventLoop: 'timer', interval: 8 });
 ```
 
-The interval is a polling cadence for the timer fallback, not a frame-rate guarantee, and it is ignored when the pump runs from Node's event loop. `app.run({ ref: false })` lets the process exit when nothing else keeps it alive, like a timer with `unref()`. Calling `run()` while the pump is already running does not restart it or update its options. Deno added Node-style timer handles in 2.8; on earlier Deno 2 releases, leave `ref` at its default because the global timer returns a number. See [Deno's timer compatibility notes](https://docs.deno.com/runtime/fundamentals/node/#use-node-globals-like-process-and-buffer).
+The interval controls the JavaScript timer cadence, not the native integration or frame rate. `app.run({ ref: false })` lets the process exit when nothing else keeps it alive, like a timer with `unref()`. Calling `run()` while the pump is already running does not restart it or update its options. Deno added Node-style timer handles in 2.8; on earlier Deno 2 releases, leave `ref` at its default because the global timer returns a number. See [Deno's timer compatibility notes](https://docs.deno.com/runtime/fundamentals/node/#use-node-globals-like-process-and-buffer).
 
 `app.pumpEvents()` processes one non-blocking batch and returns `true` while the application is active, or `false` after shutdown. `run()` uses that result to stop pumping. Use `pumpEvents()` directly only if you are managing the cadence yourself.
 
