@@ -9,7 +9,7 @@ WebviewJS is a typed JavaScript binding for building desktop applications with t
 This repository contains the published package, its documentation site, runnable examples, and the tooling used to develop them.
 
 > [!NOTE]
-> WebviewJS includes a modified copy of [Tao](https://github.com/tauri-apps/tao) in [`crates/tao`](./crates/tao). We preserved its original Git history and authorship, so Tao contributors also appear in this repository's contributor list. Tao retains its own [Apache-2.0 license](./crates/tao/LICENSE).
+> WebviewJS includes [Tao](https://github.com/tauri-apps/tao) in [`crates/tao`](./crates/tao) and [Wry](https://github.com/tauri-apps/wry) in [`crates/wry`](./crates/wry). Both were imported with their original Git history and authorship, so their contributors are part of this repository's history. Tao retains its [Apache-2.0 license](./crates/tao/LICENSE); Wry retains its [Apache-2.0](./crates/wry/LICENSE-APACHE) or [MIT](./crates/wry/LICENSE-MIT) license. See [vendored crates](./crates/README.md) for maintenance instructions.
 
 [Documentation](https://webview.js.org) · [npm package](https://www.npmjs.com/package/@webviewjs/webview) · [Examples](https://github.com/webviewjs/webview/tree/main/apps/examples) · [Issues](https://github.com/webviewjs/webview/issues)
 
@@ -23,6 +23,8 @@ This repository contains the published package, its documentation site, runnable
 | `packages/create-webview` | Official WebviewJS project scaffolder (`create-webview`)       |
 | `apps/docs`               | Documentation site at [webview.js.org](https://webview.js.org) |
 | `apps/examples`           | Runnable JavaScript examples                                   |
+| `crates/tao`              | Vendored Tao windowing and event loop library                  |
+| `crates/wry`              | Vendored Wry webview library                                   |
 
 ## Development
 
@@ -71,6 +73,9 @@ apps/
 packages/
   webview/              @webviewjs/webview package
   create-webview/       Official WebviewJS project scaffolder
+crates/
+  tao/                  Tao windowing library
+  wry/                  Wry webview library
 ```
 
 ## Contributing
@@ -79,4 +84,4 @@ Issues and pull requests are welcome. For bugs or feature requests, [open an iss
 
 ## License
 
-MIT. See [`LICENSE`](./LICENSE).
+MIT for WebviewJS. See [`LICENSE`](./LICENSE) and the separate licenses in `crates/tao` and `crates/wry`.

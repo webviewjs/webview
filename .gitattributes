@@ -13,6 +13,7 @@
 index.js linguist-detectable=false
 index.d.ts linguist-detectable=false 
 
-# Tao is merged from upstream with git subtree. Use the normal three-way merge
+# Tao and Wry are merged from upstream with git subtree. Use the normal three-way merge
 # there so conflicts are reported instead of both sides being concatenated.
 /crates/tao/** merge
+/crates/wry/** merge

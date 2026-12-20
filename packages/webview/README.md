@@ -6,7 +6,7 @@
 
 Build desktop applications with JavaScript and the webview already provided by the operating system.
 
-WebviewJS is a typed N-API binding built on [`tao`](https://github.com/tauri-apps/tao) and [`wry`](https://github.com/tauri-apps/wry). It works with Node.js, Bun, and Deno without bundling a browser engine.
+WebviewJS is a typed N-API binding built on [`tao`](https://github.com/tauri-apps/tao) and [`wry`](https://github.com/tauri-apps/wry). It works with Node.js, Bun, and Deno without bundling a browser engine. Both Rust crates are maintained in the [WebviewJS repository](https://github.com/webviewjs/webview/tree/main/crates) with their upstream history and licenses intact.
 
 > [!NOTE]
 > The default event pump uses libuv if the host exports the required functions. If a runtime exports libuv stubs that crash when invoked (such as some Bun versions), use `app.whenReady({ eventLoop: 'timer' })` or `app.run({ eventLoop: 'timer' })`.

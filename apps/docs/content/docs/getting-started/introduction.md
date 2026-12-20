@@ -25,7 +25,7 @@ WebviewJS does not bundle Chromium. It uses WebView2 on Windows, WebKit on macOS
 
 ## JavaScript runtimes and the native addon
 
-Node.js, Bun, and Deno run the JavaScript layer. N-API loads a platform-specific native addon that connects the runtime to Tao windowing and Wry webviews. The JavaScript API is largely shared, but package resolution and execution differ: Node uses a bare package import, Bun uses its npm-compatible package support, and Deno uses an `npm:` specifier. The scaffolded project targets Node.js; see [installation](./installation) for direct setup and [Create a project](./create-project) for its limits.
+Node.js, Bun, and Deno run the JavaScript layer. N-API loads a platform-specific native addon that connects the runtime to Tao windowing and Wry webviews. Both Rust libraries are maintained as [vendored crates in the WebviewJS repository](https://github.com/webviewjs/webview/tree/main/crates). The JavaScript API is largely shared, but package resolution and execution differ: Node uses a bare package import, Bun uses its npm-compatible package support, and Deno uses an `npm:` specifier. The scaffolded project targets Node.js; see [installation](./installation) for direct setup and [Create a project](./create-project) for its limits.
 
 ## Native resources and JavaScript references
 

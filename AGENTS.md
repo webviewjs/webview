@@ -23,7 +23,8 @@ packages/webview/       Published @webviewjs/webview package
   js-bindings.js        Generated and tracked NAPI-RS bindings
   js-bindings.d.ts      Generated and tracked NAPI-RS declarations
 packages/create-webview/ Official WebviewJS project scaffolder
-crates/tao/             WebviewJS's Tao, imported with git subtree (see crates/README.md)
+crates/tao/             Vendored Tao, imported with git subtree (see crates/README.md)
+crates/wry/             Vendored Wry, imported with git subtree (see crates/README.md)
 .cargo/                 Root Cargo configuration
 .github/workflows/      Native CI, repository checks, and Pages deployment
 .husky/                 Root Git hooks
@@ -122,7 +123,7 @@ The entry file is positional, for example `webview build src/main.ts`. Use `--as
 - The NAPI target list is in `packages/webview/package.json` under `napi.targets`.
 - Each target gets its own package under `packages/webview/npm/`.
 - The crate manifest is `packages/webview/Cargo.toml`. There is no root Cargo workspace; root Rust commands should pass this manifest explicitly.
-- Tao is a path dependency on `crates/tao`, which keeps its own manifest, lock file and rustfmt settings. Make Tao changes there in commits separate from addon changes. Merge upstream Tao with `git subtree pull` without `--squash`, as described in `crates/README.md`.
+- Tao and Wry are path dependencies in `crates/tao` and `crates/wry`. Each keeps its own manifest, lock file and rustfmt settings. Keep changes to each vendored crate in commits separate from addon changes. Merge upstream with `git subtree pull` without `--squash`, as described in `crates/README.md`.
 - Native build outputs and Cargo's `target/` directory live under `packages/webview/`.
 - Native builds are platform-specific and are not cached by Turborepo.
 - Publishing the public package must run from `packages/webview/`, never from the private repository root.

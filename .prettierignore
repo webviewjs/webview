@@ -10,3 +10,4 @@ packages/webview/js-bindings.js
 packages/webview/js-bindings.d.ts
 *.node
 crates/tao
+crates/wry
