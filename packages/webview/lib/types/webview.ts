@@ -4,7 +4,7 @@ import type {
   WebviewOptions as NativeWebviewOptions,
   WebviewWindowPosition,
 } from '../../js-bindings';
-import type { WebContext } from '../../js-bindings';
+import type { WebContext, WebviewPermissionKind, WebviewPermissionResponse } from '../../js-bindings';
 
 export type { IpcMessage, WebviewBounds, WebviewCookie } from '../../js-bindings';
 
@@ -16,7 +16,7 @@ export type ExposedTarget = object;
 /** Options for creating a webview, including JavaScript navigation callbacks. */
 export interface WebviewOptions extends Omit<
   NativeWebviewOptions,
-  'webContext' | 'navigationHandler' | 'newWindowHandler'
+  'webContext' | 'navigationHandler' | 'newWindowHandler' | 'permissionHandler'
 > {
   /** Reuses a native web context for shared webview state, or creates a default context. */
   webContext?: WebContext | null;
@@ -27,6 +27,12 @@ export interface WebviewOptions extends Omit<
   navigationHandler?: (url: string) => boolean;
   /** Decides whether a request to open a new window is allowed. */
   newWindowHandler?: (event: WebviewNewWindowEvent) => boolean;
+  /**
+   * Answers a page's permission request, such as camera or microphone access.
+   * Return `'allow'` or `'deny'`, or `'default'` to let the platform decide.
+   * A handler that throws also leaves the decision to the platform.
+   */
+  permissionHandler?: (permission: WebviewPermissionKind) => WebviewPermissionResponse;
 }
 
 /** Payload emitted when a page begins or finishes loading. */

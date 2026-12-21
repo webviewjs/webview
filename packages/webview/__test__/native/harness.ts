@@ -6,6 +6,8 @@ import type {
   ProtocolRequest,
   TrayEventPayload,
   WebviewEventPayload,
+  WebviewPermissionKind,
+  WebviewPermissionResponse,
   WindowEventPayload,
 } from '../../js-bindings';
 import * as binding from './bindings';
@@ -112,6 +114,10 @@ const native = {
       requestNewWindow(view: Webview, payload: WebviewEventPayload): boolean {
         const callback = binding.__stateFor(view, 'webview').newWindowCallback;
         return callback ? callback(payload) : true;
+      },
+      requestPermission(view: Webview, permission: WebviewPermissionKind): WebviewPermissionResponse {
+        const callback = binding.__stateFor(view, 'webview').permissionCallback;
+        return callback ? callback(permission) : 'default';
       },
       get completedProtocols(): FakeState['completedProtocols'] {
         return binding.__stateFor(window, 'window').completedProtocols;

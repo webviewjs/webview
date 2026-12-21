@@ -11,6 +11,8 @@ import {
   type WebviewDragEvent,
   type WebviewEventThreadsafeFunction,
   type WebviewNewWindowEvent,
+  type WebviewPermissionKind,
+  type WebviewPermissionResponse,
   type WebviewScriptThreadsafeFunction,
 } from '../../dist/index';
 import * as publicApi from '../../dist/index';
@@ -34,7 +36,14 @@ const view: Webview = window.createWebview({
   nativeFileDrop: true,
   acceptFirstMouse: true,
   focused: false,
+  profileName: 'work',
+  permissionHandler: (permission: WebviewPermissionKind): WebviewPermissionResponse =>
+    permission === 'camera' ? 'allow' : 'default',
 });
+const canGoBack: boolean = view.canGoBack();
+const canGoForward: boolean = view.canGoForward();
+void canGoBack;
+void canGoForward;
 const tray: TrayIcon = app.createTrayIcon({ title: 'WebviewJS', tooltip: 'Open' });
 const notification = new Notification('Ready', {
   persistent: true,
@@ -100,6 +109,8 @@ app.createBrowserWindow({ windowsSystemBackdrop: true });
 window.createWebview({ webContext: app });
 // @ts-expect-error nativeFileDrop is boolean
 window.createWebview({ nativeFileDrop: 'yes' });
+// @ts-expect-error permission handlers answer with a known response
+window.createWebview({ permissionHandler: () => 'grant' });
 window.setMacosWindowLevel(25);
 // @ts-expect-error macOS window levels are numbers
 app.createBrowserWindow({ macosWindowLevel: 'status' });

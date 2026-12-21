@@ -32,10 +32,12 @@ interface WebviewOptions {
   webContext?: WebContext | null;
   navigationHandler?: (url: string) => boolean;
   newWindowHandler?: (event: WebviewNewWindowEvent) => boolean;
+  permissionHandler?: (permission: WebviewPermissionKind) => WebviewPermissionResponse;
   enableDragRegionHelpers?: boolean; // default true; drag regions and window.webviewjs
   nativeFileDrop?: boolean; // default false; receive native file and directory drops
   acceptFirstMouse?: boolean; // macOS, default false
   focused?: boolean; // Windows and Linux, default true
+  profileName?: string; // Windows
 }
 ```
 
@@ -45,7 +47,7 @@ On macOS, `acceptFirstMouse: true` lets the first click on an inactive window re
 
 `preload` is an initialization script run before page scripts. `webContext` shares browser data with other webviews. `incognito` requests a private webview context. See [WebContext](./web-context) and [Cookies and storage](../guides/cookies-and-storage).
 
-On Windows, `theme` selects the WebView2 appearance. `autoNormalizeLoadUrl` controls custom-scheme normalization for later `loadUrl()` and `loadUrlWithHeaders()` calls; it defaults to `true`. `useHttpsScheme` defaults to `false` and selects whether the WebView2 custom-protocol workaround uses an HTTP or HTTPS origin. These two options do not apply to other platforms.
+On Windows, `theme` selects the WebView2 appearance. `autoNormalizeLoadUrl` controls custom-scheme normalization for later `loadUrl()` and `loadUrlWithHeaders()` calls; it defaults to `true`. `useHttpsScheme` defaults to `false` and selects whether the WebView2 custom-protocol workaround uses an HTTP or HTTPS origin. `profileName` puts the webview in a named WebView2 profile, so webviews with different names keep separate cookies, storage and cache. A name may contain letters, digits, `.`, `_`, `-` and spaces, up to 64 characters. These options do not apply to other platforms.
 
 `nativeFileDrop` is opt-in. When enabled, the native backend reports file drag
 events on this Webview. This changes how the system webview handles HTML file
@@ -60,9 +62,13 @@ webview.loadHtml(html: string): void
 webview.loadUrlWithHeaders(url: string, headers: HeaderData[]): void
 webview.reload(): void
 webview.url(): string | null
+webview.goBack(): void
+webview.goForward(): void
+webview.canGoBack(): boolean
+webview.canGoForward(): boolean
 ```
 
-The load methods return `void`; native failures throw through the N-API call. `url()` returns the currently displayed URL or `null` when the native webview has none.
+The load methods return `void`; native failures throw through the N-API call. `url()` returns the currently displayed URL or `null` when the native webview has none. `goBack()` and `goForward()` move through the webview's history, and `canGoBack()` and `canGoForward()` report whether there is a page to move to, for example to enable back and forward buttons.
 
 `HeaderData` is `{ key: string; value?: string }`. Use custom protocols to serve packaged local assets; see [Custom Protocols](../guides/custom-protocols).
 
@@ -71,6 +77,34 @@ The load methods return `void`; native failures throw through the N-API call. `u
 `navigationHandler(url)` runs synchronously and must return a boolean. It can cancel normal navigation and is also checked for new-window URLs. `newWindowHandler(event)` synchronously decides whether a new-window request is allowed. If both handlers are set, both must allow the request. Do not return a promise.
 
 The `navigation` and `new-window` events observe requests; they are delivered asynchronously to JavaScript and cannot cancel them. Use the synchronous handlers to deny requests. See [Navigation and popups](../guides/navigation-and-popups).
+
+## Permissions
+
+A page can ask for access to things like the camera or microphone. `permissionHandler` answers those requests synchronously:
+
+```ts
+const webview = win.createWebview({
+  url: 'app://localhost/index.html',
+  permissionHandler: (permission) => {
+    if (permission === 'camera' || permission === 'microphone') {
+      return 'allow';
+    }
+    return 'deny';
+  },
+});
+```
+
+The handler receives a `WebviewPermissionKind` and returns `'allow'`, `'deny'`, or `'default'`. `'default'` continues the usual permission flow of WebView2 or WebKit on Windows and macOS, and denies the request on Linux. A handler that throws counts as `'default'`. It is only called for new requests; a choice the user already saved in the webview is applied without calling it.
+
+The kinds each platform reports:
+
+| Platform | Kinds                                                                                                                                                                                    |
+| -------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Windows  | `camera`, `microphone`, `geolocation`, `notifications`, `clipboard-read`, `midi`, `sensors`, `local-fonts`, `window-management`, `automatic-downloads`, `file-system-access`, `autoplay` |
+| macOS    | `camera`, `microphone`                                                                                                                                                                   |
+| Linux    | `camera`, `microphone`, `geolocation`, `notifications`, `display-capture`, `pointer-lock`                                                                                                |
+
+Other requests arrive as `'other'`.
 
 ## Scripts
 

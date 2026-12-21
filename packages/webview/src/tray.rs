@@ -64,7 +64,12 @@ impl JsTrayIcon {
       builder = builder.with_menu(Box::new(create_menu_from_options(menu)?));
     }
     if let Some(value) = options.icon_is_template {
-      builder = builder.with_icon_as_template(value);
+      // The replacement API takes the icon itself, but this option is a flag
+      // that also applies when the icon is set later.
+      #[allow(deprecated)]
+      {
+        builder = builder.with_icon_as_template(value);
+      }
     }
     if let Some(value) = options.menu_on_left_click {
       builder = builder.with_menu_on_left_click(value);
@@ -189,6 +194,9 @@ impl JsTrayIcon {
   #[napi]
   pub fn set_icon_as_template(&self, value: bool) -> Result<()> {
     self.with_inner(|inner| {
+      // `setIconAsTemplate` only takes a flag, so it cannot use
+      // `set_icon_templated`, which needs the icon again.
+      #[allow(deprecated)]
       inner.set_icon_as_template(value);
       Ok(())
     })

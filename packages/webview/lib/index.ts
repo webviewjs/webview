@@ -78,6 +78,8 @@ export type {
   WebviewEventThreadsafeFunction,
   WebviewScriptThreadsafeFunction,
   WebviewNewWindowFeatures,
+  WebviewPermissionKind,
+  WebviewPermissionResponse,
   WebviewWindowPosition,
   WebviewWindowSize,
   WindowEventPayload,

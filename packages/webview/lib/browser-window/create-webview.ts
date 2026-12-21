@@ -1,4 +1,10 @@
-import type { BrowserWindow, Webview as NativeWebview, WebviewEventPayload } from '../../js-bindings';
+import type {
+  BrowserWindow,
+  Webview as NativeWebview,
+  WebviewEventPayload,
+  WebviewPermissionKind,
+  WebviewPermissionResponse,
+} from '../../js-bindings';
 import { BrowserWindow as NativeBrowserWindow, WebContext as NativeWebContext } from '../../js-bindings';
 import type { WebviewNewWindowEvent, WebviewOptions } from '../types/webview';
 import { emitEvent } from '../internal/events/event-emitter';
@@ -13,6 +19,7 @@ type NativeCreateWebview = (
   eventHandler?: NativeEventHandler | null,
   navigationHandler?: ((url: string) => boolean) | null,
   newWindowHandler?: ((payload: WebviewEventPayload) => boolean) | null,
+  permissionHandler?: ((permission: WebviewPermissionKind) => WebviewPermissionResponse) | null,
 ) => NativeWebview;
 
 /** Unmodified native constructor method, saved before prototype augmentation. */
@@ -23,7 +30,7 @@ const nativeCreateWebview = NativeBrowserWindow.prototype.createWebview as Nativ
  * @param options Native creation options and JavaScript navigation callbacks.
  */
 export function createWebview(this: BrowserWindow, options?: WebviewOptions | null): NativeWebview {
-  const { webContext, navigationHandler, newWindowHandler, ...nativeOptions } = options ?? {};
+  const { webContext, navigationHandler, newWindowHandler, permissionHandler, ...nativeOptions } = options ?? {};
   let webview: NativeWebview | undefined;
   const eventHandler: NativeEventHandler = (error, payload) => {
     if (error) {
@@ -47,6 +54,7 @@ export function createWebview(this: BrowserWindow, options?: WebviewOptions | nu
     eventHandler,
     navigationHandler ?? null,
     newWindowAdapter,
+    permissionHandler ?? null,
   );
   return webview;
 }

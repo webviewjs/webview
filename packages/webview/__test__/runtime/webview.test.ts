@@ -43,8 +43,36 @@ test('createWebview supplies null defaults and returns the native Webview runtim
     native.webview(view).createArgs[2],
     null,
     null,
+    null,
   ]);
   expect(view.constructor).toBe(require('../../dist/index.js').Webview);
+});
+
+test('createWebview passes the permission handler to native and returns its answers', () => {
+  const win = new Application().createBrowserWindow();
+  const asked = [];
+  const permissionHandler = (permission) => {
+    asked.push(permission);
+    return permission === 'camera' ? 'allow' : 'deny';
+  };
+
+  const view = win.createWebview({ permissionHandler });
+  const cameraResponse = native.window(win).requestPermission(view, 'camera');
+  const microphoneResponse = native.window(win).requestPermission(view, 'microphone');
+
+  expect(native.webview(view).createArgs[0]).toEqual({});
+  expect(native.webview(view).createArgs[5]).toBe(permissionHandler);
+  expect(cameraResponse).toBe('allow');
+  expect(microphoneResponse).toBe('deny');
+  expect(asked).toEqual(['camera', 'microphone']);
+});
+
+test('createWebview forwards the Windows profile name as a native option', () => {
+  const win = new Application().createBrowserWindow();
+
+  const view = win.createWebview({ profileName: 'work' });
+
+  expect(native.webview(view).createArgs[0]).toEqual({ profileName: 'work' });
 });
 
 test('native webview events reach listeners on the returned webview instance', () => {

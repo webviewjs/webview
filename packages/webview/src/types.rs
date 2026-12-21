@@ -591,4 +591,42 @@ pub struct WebviewOptions {
   /// Windows / Linux: whether the webview takes keyboard focus when it is created (default: true). With `focused:
   /// false` on the window as well, the window appears without taking focus.
   pub focused: Option<bool>,
+  /// Windows: the WebView2 profile to use. Webviews with different profile names keep separate cookies, storage
+  /// and cache. Names may contain letters, digits, `.`, `_`, `-` and spaces, up to 64 characters. Ignored on other
+  /// platforms.
+  pub profile_name: Option<String>,
+}
+
+/// A permission that a page asks for, such as camera or microphone access.
+#[napi(string_enum = "kebab-case")]
+#[derive(Debug, PartialEq, Eq)]
+pub enum WebviewPermissionKind {
+  Microphone,
+  Camera,
+  Geolocation,
+  Notifications,
+  ClipboardRead,
+  DisplayCapture,
+  Midi,
+  Sensors,
+  MediaKeySystemAccess,
+  LocalFonts,
+  WindowManagement,
+  PointerLock,
+  AutomaticDownloads,
+  FileSystemAccess,
+  Autoplay,
+  Other,
+}
+
+/// How to answer a page's permission request.
+#[napi(string_enum = "lowercase")]
+#[derive(Debug, PartialEq, Eq)]
+pub enum WebviewPermissionResponse {
+  /// Grant the permission.
+  Allow,
+  /// Deny the permission.
+  Deny,
+  /// Let the platform decide. Windows and macOS continue their usual permission flow; Linux denies the request.
+  Default,
 }

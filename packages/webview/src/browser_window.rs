@@ -465,6 +465,9 @@ impl BrowserWindow {
     Ok(())
   }
 
+  // Only called through the TypeScript `createWebview` wrapper, which takes
+  // these handlers as fields of one options object.
+  #[allow(clippy::too_many_arguments)]
   #[napi]
   pub fn create_webview(
     &mut self,
@@ -474,6 +477,7 @@ impl BrowserWindow {
     event_handler: Option<WebviewEventThreadsafeFunction>,
     navigation_handler: Option<FunctionRef<String, bool>>,
     new_window_handler: Option<FunctionRef<WebviewEventPayload, bool>>,
+    permission_handler: Option<FunctionRef<WebviewPermissionKind, WebviewPermissionResponse>>,
   ) -> Result<JsWebview> {
     if self.disposed.get() {
       return Err(napi::Error::new(
@@ -494,6 +498,7 @@ impl BrowserWindow {
         event_handler,
         navigation_handler,
         new_window_handler,
+        permission_handler,
       },
     )?;
     self

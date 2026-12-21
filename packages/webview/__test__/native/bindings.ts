@@ -15,6 +15,8 @@ import type {
   WebContextOptions,
   WebviewEventPayload,
   WebviewOptions,
+  WebviewPermissionKind,
+  WebviewPermissionResponse,
   WindowEventPayload,
 } from '../../js-bindings';
 
@@ -38,6 +40,7 @@ export interface FakeState {
   webviewCallback: ((error: Error | null, event?: WebviewEventPayload) => void) | null;
   navigationCallback: ((url: string) => boolean) | null;
   newWindowCallback: ((event: WebviewEventPayload) => boolean) | null;
+  permissionCallback: ((permission: WebviewPermissionKind) => WebviewPermissionResponse) | null;
   trayCallback: ((event: TrayEventPayload) => void) | null;
   protocols: Map<string, (request: ProtocolRequest) => void>;
   completedProtocols: Array<{ id: number; response: CustomProtocolResponse }>;
@@ -105,6 +108,7 @@ function createState(instance: object, kind: FakeKind, constructorArgs: unknown[
     webviewCallback: null,
     navigationCallback: null,
     newWindowCallback: null,
+    permissionCallback: null,
     trayCallback: null,
     protocols: new Map(),
     completedProtocols: [],
@@ -298,20 +302,17 @@ class BrowserWindow {
     eventHandler: ((error: Error | null, event?: WebviewEventPayload) => void) | null = null,
     navigationHandler: ((url: string) => boolean) | null = null,
     newWindowHandler: ((event: WebviewEventPayload) => boolean) | null = null,
+    permissionHandler: ((permission: WebviewPermissionKind) => WebviewPermissionResponse) | null = null,
   ): Webview {
-    const state = recordCall(this, 'createWebview', [
-      options,
-      webContext,
-      eventHandler,
-      navigationHandler,
-      newWindowHandler,
-    ]);
+    const createArgs = [options, webContext, eventHandler, navigationHandler, newWindowHandler, permissionHandler];
+    const state = recordCall(this, 'createWebview', createArgs);
     const webview = new Webview();
     const webviewState = stateFor(webview);
-    webviewState.createArgs = [options, webContext, eventHandler, navigationHandler, newWindowHandler];
+    webviewState.createArgs = createArgs;
     webviewState.webviewCallback = eventHandler;
     webviewState.navigationCallback = navigationHandler;
     webviewState.newWindowCallback = newWindowHandler;
+    webviewState.permissionCallback = permissionHandler;
     state.webviews.push(webview);
     return webview;
   }
@@ -615,6 +616,10 @@ const webviewMethods = [
   'loadHtml',
   'evaluateScriptWithCallback',
   'reload',
+  'goBack',
+  'goForward',
+  'canGoBack',
+  'canGoForward',
   'loadUrlWithHeaders',
   'getCookies',
   'setCookie',

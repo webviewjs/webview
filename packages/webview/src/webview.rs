@@ -22,6 +22,7 @@ use wry::{
 use crate::browser_window::next_protocol_id;
 use crate::deferred_release::defer_release;
 use crate::node_event_loop::note_js_dispatch;
+use crate::thread_bound::ThreadBound;
 use crate::types::*;
 use crate::web_context::JsWebContext;
 
@@ -155,6 +156,109 @@ pub(crate) type ProtocolHandlerRef = Rc<RefCell<Option<FunctionRef<ProtocolReque
 /// Internal type alias for async protocol ID counter.
 pub(crate) type ProtocolCounterRef = Rc<Cell<u32>>;
 
+struct ProtocolHandlerState {
+  handler: ProtocolHandlerRef,
+  responders: ProtocolPendingMap,
+  next_id: ProtocolCounterRef,
+  env: Env,
+}
+
+fn handle_protocol_request(
+  state: &ProtocolHandlerState,
+  req: Request<Vec<u8>>,
+  responder: wry::RequestAsyncResponder,
+) {
+  let id = next_protocol_id(&state.next_id);
+  state.responders.borrow_mut().insert(id, responder);
+
+  let headers = req
+    .headers()
+    .iter()
+    .map(|(key, value)| HeaderData {
+      key: key.as_str().to_owned(),
+      value: value.to_str().ok().map(str::to_owned),
+    })
+    .collect();
+  let request = ProtocolRequest {
+    id,
+    url: req.uri().to_string(),
+    method: req.method().to_string(),
+    headers,
+    body: req.body().to_vec().into(),
+  };
+
+  let borrowed = state.handler.borrow();
+  let callback_result = borrowed
+    .as_ref()
+    .ok_or("Protocol handler is not registered")
+    .and_then(|func_ref| {
+      func_ref
+        .borrow_back(&state.env)
+        .map_err(|_| "Protocol handler is unavailable")
+    })
+    .and_then(|func| {
+      note_js_dispatch();
+      func
+        .call(request)
+        .map_err(|_| "Protocol handler invocation failed")
+    });
+
+  if let Err(message) = callback_result {
+    respond_protocol_error(&state.responders, id, message);
+  }
+}
+
+/// JS callback that answers a page's permission request.
+pub(crate) type PermissionHandlerRef =
+  FunctionRef<WebviewPermissionKind, WebviewPermissionResponse>;
+
+fn call_permission_handler(
+  handler: &PermissionHandlerRef,
+  env: Env,
+  kind: wry::PermissionKind,
+) -> wry::PermissionResponse {
+  let response = handler.borrow_back(&env).ok().and_then(|func| {
+    note_js_dispatch();
+    func.call(permission_kind_to_js(kind)).ok()
+  });
+
+  // A handler that throws or returns an unknown value leaves the decision to the platform.
+  response
+    .map(permission_response_to_wry)
+    .unwrap_or(wry::PermissionResponse::Default)
+}
+
+fn permission_kind_to_js(kind: wry::PermissionKind) -> WebviewPermissionKind {
+  use wry::PermissionKind;
+
+  match kind {
+    PermissionKind::Microphone => WebviewPermissionKind::Microphone,
+    PermissionKind::Camera => WebviewPermissionKind::Camera,
+    PermissionKind::Geolocation => WebviewPermissionKind::Geolocation,
+    PermissionKind::Notifications => WebviewPermissionKind::Notifications,
+    PermissionKind::ClipboardRead => WebviewPermissionKind::ClipboardRead,
+    PermissionKind::DisplayCapture => WebviewPermissionKind::DisplayCapture,
+    PermissionKind::Midi => WebviewPermissionKind::Midi,
+    PermissionKind::Sensors => WebviewPermissionKind::Sensors,
+    PermissionKind::MediaKeySystemAccess => WebviewPermissionKind::MediaKeySystemAccess,
+    PermissionKind::LocalFonts => WebviewPermissionKind::LocalFonts,
+    PermissionKind::WindowManagement => WebviewPermissionKind::WindowManagement,
+    PermissionKind::PointerLock => WebviewPermissionKind::PointerLock,
+    PermissionKind::AutomaticDownloads => WebviewPermissionKind::AutomaticDownloads,
+    PermissionKind::FileSystemAccess => WebviewPermissionKind::FileSystemAccess,
+    PermissionKind::Autoplay => WebviewPermissionKind::Autoplay,
+    _ => WebviewPermissionKind::Other,
+  }
+}
+
+fn permission_response_to_wry(response: WebviewPermissionResponse) -> wry::PermissionResponse {
+  match response {
+    WebviewPermissionResponse::Allow => wry::PermissionResponse::Allow,
+    WebviewPermissionResponse::Deny => wry::PermissionResponse::Deny,
+    WebviewPermissionResponse::Default => wry::PermissionResponse::Default,
+  }
+}
+
 pub(crate) struct ProtocolRegistration {
   pub(crate) name: String,
   pub(crate) handler: ProtocolHandlerRef,
@@ -186,6 +290,7 @@ pub(crate) struct WebviewCreateContext<'a> {
   pub(crate) event_handler: Option<WebviewEventThreadsafeFunction>,
   pub(crate) navigation_handler: Option<FunctionRef<String, bool>>,
   pub(crate) new_window_handler: Option<FunctionRef<WebviewEventPayload, bool>>,
+  pub(crate) permission_handler: Option<PermissionHandlerRef>,
 }
 
 impl Default for WebviewOptions {
@@ -215,6 +320,7 @@ impl Default for WebviewOptions {
       native_file_drop: Some(false),
       accept_first_mouse: None,
       focused: None,
+      profile_name: None,
     }
   }
 }
@@ -292,6 +398,7 @@ impl JsWebview {
       event_handler,
       navigation_handler,
       new_window_handler,
+      permission_handler,
     } = create_context;
     let event_handler = Rc::new(RefCell::new(event_handler.map(Arc::new)));
     let nav_handler = Rc::new(RefCell::new(navigation_handler));
@@ -311,6 +418,12 @@ impl JsWebview {
     if let Some(https_enabled) = options.use_https_scheme {
       use wry::WebViewBuilderExtWindows;
       webview = webview.with_https_scheme(https_enabled);
+    }
+
+    #[cfg(target_os = "windows")]
+    if let Some(profile_name) = options.profile_name.as_deref() {
+      use wry::WebViewBuilderExtWindows;
+      webview = webview.with_profile_name(profile_name);
     }
 
     // Only pin the webview to explicit bounds when the caller asked for it.
@@ -459,6 +572,17 @@ impl JsWebview {
       });
     }
 
+    // ── Permission handler ────────────────────────────────────────────────────
+    // Like custom protocols, wry requires Send + Sync here, but the desktop
+    // backends ask for permissions on the main thread.
+    if let Some(handler) = permission_handler {
+      let state = ThreadBound::new((handler, *env));
+      webview = webview.with_permission_handler(move |kind| match state.get() {
+        Some((handler, env)) => call_permission_handler(handler, *env, kind),
+        None => wry::PermissionResponse::Default,
+      });
+    }
+
     // ── Page-load handler ─────────────────────────────────────────────────────
     {
       let ev_rc = Rc::clone(&event_handler);
@@ -582,56 +706,25 @@ impl JsWebview {
     }
 
     // ── Custom protocols (async) ──────────────────────────────────────────────
-    // wry's with_asynchronous_custom_protocol closure is NOT required to be
-    // Send, so Rc<RefCell<>> is safe — everything runs on the main thread.
-    let env_copy = *env;
+    // wry requires a Send + Sync handler, but the desktop backends call it on
+    // the main thread, so the JS state is bound to that thread.
     for protocol in protocols {
-      let name = protocol.name.clone();
-      let handler_rc = Rc::clone(&protocol.handler);
-      let resp_rc = Rc::clone(&protocol_responders);
-      let ctr_rc = Rc::clone(&protocol_next_id);
-      let env_c = env_copy;
-
-      webview = webview.with_asynchronous_custom_protocol(name, move |_id, req, responder| {
-        let id = next_protocol_id(&ctr_rc);
-        resp_rc.borrow_mut().insert(id, responder);
-
-        let headers = req
-          .headers()
-          .iter()
-          .map(|(key, value)| HeaderData {
-            key: key.as_str().to_owned(),
-            value: value.to_str().ok().map(str::to_owned),
-          })
-          .collect();
-        let request = ProtocolRequest {
-          id,
-          url: req.uri().to_string(),
-          method: req.method().to_string(),
-          headers,
-          body: req.body().to_vec().into(),
-        };
-
-        let borrowed = handler_rc.borrow();
-        let callback_result = borrowed
-          .as_ref()
-          .ok_or("Protocol handler is not registered")
-          .and_then(|func_ref| {
-            func_ref
-              .borrow_back(&env_c)
-              .map_err(|_| "Protocol handler is unavailable")
-          })
-          .and_then(|func| {
-            note_js_dispatch();
-            func
-              .call(request)
-              .map_err(|_| "Protocol handler invocation failed")
-          });
-
-        if let Err(message) = callback_result {
-          respond_protocol_error(&resp_rc, id, message);
-        }
+      let state = ThreadBound::new(ProtocolHandlerState {
+        handler: Rc::clone(&protocol.handler),
+        responders: Rc::clone(&protocol_responders),
+        next_id: Rc::clone(&protocol_next_id),
+        env: *env,
       });
+
+      webview = webview.with_asynchronous_custom_protocol(
+        protocol.name.clone(),
+        move |_id, req, responder| match state.get() {
+          Some(state) => handle_protocol_request(state, req, responder),
+          None => responder.respond(protocol_error_response(
+            "Protocol handler was called off the main thread",
+          )),
+        },
+      );
     }
 
     // ── IPC transport ─────────────────────────────────────────────────────────
@@ -980,6 +1073,42 @@ impl JsWebview {
     })
   }
 
+  /// Goes back to the previous page in the webview's history.
+  #[napi]
+  pub fn go_back(&self) -> Result<()> {
+    self
+      .webview()
+      .go_back()
+      .map_err(|e| history_error("go back", e))
+  }
+
+  /// Goes forward to the next page in the webview's history.
+  #[napi]
+  pub fn go_forward(&self) -> Result<()> {
+    self
+      .webview()
+      .go_forward()
+      .map_err(|e| history_error("go forward", e))
+  }
+
+  /// Whether the webview has a previous page to go back to.
+  #[napi]
+  pub fn can_go_back(&self) -> Result<bool> {
+    self
+      .webview()
+      .can_go_back()
+      .map_err(|e| history_error("check back history", e))
+  }
+
+  /// Whether the webview has a next page to go forward to.
+  #[napi]
+  pub fn can_go_forward(&self) -> Result<bool> {
+    self
+      .webview()
+      .can_go_forward()
+      .map_err(|e| history_error("check forward history", e))
+  }
+
   // ── Navigation ───────────────────────────────────────────────────────────────
 
   /// The URL the webview is currently showing.
@@ -1210,6 +1339,61 @@ fn js_to_cookie(c: &WebviewCookie) -> wry::cookie::Cookie<'static> {
     builder = builder.same_site(same_site);
   }
   builder.build()
+}
+
+fn history_error(action: &str, error: wry::Error) -> napi::Error {
+  napi::Error::new(
+    napi::Status::GenericFailure,
+    format!("Failed to {action}: {error}"),
+  )
+}
+
+#[cfg(test)]
+mod permission_tests {
+  use super::{permission_kind_to_js, permission_response_to_wry};
+  use crate::types::{WebviewPermissionKind, WebviewPermissionResponse};
+
+  #[test]
+  fn permission_kinds_keep_their_meaning() {
+    let kinds = [
+      (wry::PermissionKind::Camera, WebviewPermissionKind::Camera),
+      (
+        wry::PermissionKind::Microphone,
+        WebviewPermissionKind::Microphone,
+      ),
+      (
+        wry::PermissionKind::ClipboardRead,
+        WebviewPermissionKind::ClipboardRead,
+      ),
+      (wry::PermissionKind::Other, WebviewPermissionKind::Other),
+    ];
+
+    for (native, expected) in kinds {
+      assert_eq!(permission_kind_to_js(native), expected);
+    }
+  }
+
+  #[test]
+  fn permission_responses_map_to_wry() {
+    let responses = [
+      (
+        WebviewPermissionResponse::Allow,
+        wry::PermissionResponse::Allow,
+      ),
+      (
+        WebviewPermissionResponse::Deny,
+        wry::PermissionResponse::Deny,
+      ),
+      (
+        WebviewPermissionResponse::Default,
+        wry::PermissionResponse::Default,
+      ),
+    ];
+
+    for (response, expected) in responses {
+      assert_eq!(permission_response_to_wry(response), expected);
+    }
+  }
 }
 
 #[cfg(test)]

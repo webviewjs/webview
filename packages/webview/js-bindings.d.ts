@@ -59,7 +59,7 @@ export declare class Application {
 export declare class BrowserWindow {
   _registerProtocol(name: string, handler: (arg: ProtocolRequest) => void): void
   _completeProtocol(id: number, response: CustomProtocolResponse): void
-  createWebview(options?: WebviewOptions | undefined | null, webContext?: JsWebContext | undefined | null, eventHandler?: WebviewEventThreadsafeFunction | undefined | null, navigationHandler?: ((arg: string) => boolean) | undefined | null, newWindowHandler?: ((arg: WebviewEventPayload) => boolean) | undefined | null): JsWebview
+  createWebview(options?: WebviewOptions | undefined | null, webContext?: JsWebContext | undefined | null, eventHandler?: WebviewEventThreadsafeFunction | undefined | null, navigationHandler?: ((arg: string) => boolean) | undefined | null, newWindowHandler?: ((arg: WebviewEventPayload) => boolean) | undefined | null, permissionHandler?: ((arg: WebviewPermissionKind) => WebviewPermissionResponse) | undefined | null): JsWebview
   get isChild(): boolean
   getNativeHandle(): bigint
   isFocused(): boolean
@@ -237,6 +237,14 @@ export declare class Webview {
   evaluateScript(js: string): void
   evaluateScriptWithCallback(js: string, callback: WebviewScriptThreadsafeFunction): void
   reload(): void
+  /** Goes back to the previous page in the webview's history. */
+  goBack(): void
+  /** Goes forward to the next page in the webview's history. */
+  goForward(): void
+  /** Whether the webview has a previous page to go back to. */
+  canGoBack(): boolean
+  /** Whether the webview has a next page to go forward to. */
+  canGoForward(): boolean
   /** The URL the webview is currently showing. */
   url(): string | null
   /** Webview width in logical pixels (same coordinate space as `set_bounds`). */
@@ -760,7 +768,39 @@ export interface WebviewOptions {
    * false` on the window as well, the window appears without taking focus.
    */
   focused?: boolean
+  /**
+   * Windows: the WebView2 profile to use. Webviews with different profile names keep separate cookies, storage
+   * and cache. Names may contain letters, digits, `.`, `_`, `-` and spaces, up to 64 characters. Ignored on other
+   * platforms.
+   */
+  profileName?: string
 }
+
+/** A permission that a page asks for, such as camera or microphone access. */
+export type WebviewPermissionKind =  'microphone'|
+'camera'|
+'geolocation'|
+'notifications'|
+'clipboard-read'|
+'display-capture'|
+'midi'|
+'sensors'|
+'media-key-system-access'|
+'local-fonts'|
+'window-management'|
+'pointer-lock'|
+'automatic-downloads'|
+'file-system-access'|
+'autoplay'|
+'other';
+
+/** How to answer a page's permission request. */
+export type WebviewPermissionResponse = /** Grant the permission. */
+'allow'|
+/** Deny the permission. */
+'deny'|
+/** Let the platform decide. Windows and macOS continue their usual permission flow; Linux denies the request. */
+'default';
 
 export type WebviewScriptThreadsafeFunction =
   ((err: Error | null, arg: string) => void)

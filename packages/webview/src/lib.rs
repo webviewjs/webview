@@ -11,6 +11,7 @@ pub mod browser_window;
 pub mod menu;
 pub mod node_event_loop;
 pub mod notifications;
+mod thread_bound;
 #[cfg(not(target_os = "android"))]
 pub mod tray;
 #[cfg(target_os = "android")]
