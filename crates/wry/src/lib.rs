@@ -51,7 +51,7 @@
 //! event_loop.run_app(&mut app).unwrap();
 //! ```
 //!
-//! If you also want to support Wayland too, then we recommend you use [`WebViewBuilderExtUnix::new_gtk`] on Linux.
+//! If you also want to support Wayland too, then we recommend you use [`WebViewBuilderExtUnix::build_gtk`] on Linux.
 //! See the following example using [`tao`]:
 //!
 //! ```no_run
@@ -111,7 +111,7 @@
 //! ```
 //!
 //! If you want to support X11 and Wayland at the same time, we recommend using
-//! [`WebViewExtUnix::new_gtk`] or [`WebViewBuilderExtUnix::new_gtk`] with [`gtk::Fixed`].
+//! [`WebViewExtUnix::new_gtk`] or [`WebViewBuilderExtUnix::build_gtk`] with [`gtk::Fixed`].
 //!
 //! ```no_run
 //! # use wry::{WebViewBuilder, raw_window_handle, Rect, dpi::*};
@@ -299,17 +299,12 @@
 //!
 //! - `os-webview` (default): Enables the default WebView framework on the platform. This must be enabled
 //!   for the crate to work. This feature was added in preparation of other ports like cef and servo.
-//! - `protocol` (default): Enables [`WebViewBuilder::with_custom_protocol`] to define custom URL scheme for handling tasks like
-//!   loading assets.
-//! - `drag-drop` (default): Enables [`WebViewBuilder::with_drag_drop_handler`] to control the behavior when there are files
-//!   interacting with the window.
+//! - `x11` (default): Enables x11 support and dependencies on Linux.
+//! - `serde`: Enables `dpi`'s `serde` feature.
 //! - `devtools`: Enables devtools on release builds. Devtools are always enabled in debug builds.
 //!   On **macOS**, enabling devtools, requires calling private APIs so you should not enable this flag in release
 //!   build if your app needs to publish to App Store.
-//! - `transparent`: Transparent background on **macOS** requires calling private functions.
-//!   Avoid this in release build if your app needs to publish to App Store.
-//! - `fullscreen`: Fullscreen video and other media on **macOS** requires calling private functions.
-//!   Avoid this in release build if your app needs to publish to App Store.
+//! - `mac-proxy`: Enables `WebViewBuilder::with_proxy_config` on macOS.
 //! - `linux-body`: Enables body support of custom protocol request on Linux. Requires
 //!   WebKit2GTK v2.40 or above.
 //! - `tracing`: enables [`tracing`] for `evaluate_script`, `ipc_handler`, and `custom_protocols`.
@@ -347,11 +342,13 @@
 // #[macro_use]
 // extern crate objc;
 
-#[cfg(any(target_os = "windows", target_os = "android"))]
+#[cfg(any(target_os = "windows", target_os = "android", test))]
+#[cfg_attr(not(target_os = "android"), allow(dead_code))]
 mod custom_protocol_workaround;
 mod error;
 #[cfg(any(target_os = "android", test))]
 mod inject_initialization_scripts;
+mod permissions;
 mod proxy;
 #[cfg(any(target_os = "macos", target_os = "android", target_os = "ios"))]
 mod util;
@@ -363,7 +360,7 @@ pub(crate) mod android;
 pub use crate::android::android_setup;
 #[cfg(target_os = "android")]
 pub mod prelude {
-  pub use crate::android::{binding::*, dispatch, find_class, Context};
+  pub use crate::android::{Context, binding::*, dispatch, find_class};
   pub use tao_macros::{android_fn, generate_package_name};
 }
 #[cfg(target_os = "android")]
@@ -411,6 +408,7 @@ pub use cookie;
 pub use dpi;
 pub use error::*;
 pub use http;
+pub use permissions::{PermissionKind, PermissionResponse};
 pub use proxy::{ProxyConfig, ProxyEndpoint};
 pub use web_context::WebContext;
 
@@ -520,9 +518,6 @@ pub struct NewWindowOpener {
   pub target_configuration: Retained<objc2_web_kit::WKWebViewConfiguration>,
 }
 
-unsafe impl Send for NewWindowOpener {}
-unsafe impl Sync for NewWindowOpener {}
-
 /// Window features of a window requested to open.
 #[non_exhaustive]
 #[derive(Debug)]
@@ -585,11 +580,14 @@ struct WebViewAttributes<'a> {
   /// Headers used when loading the requested [`url`](Self::url).
   pub headers: Option<http::HeaderMap>,
 
-  /// Whether page zooming by hotkeys is enabled
+  /// Whether page zooming by hotkeys or gestures is enabled
   ///
   /// ## Platform-specific
   ///
-  /// **macOS / Linux / Android / iOS**: Unsupported
+  /// - Windows: Setting to `false` can't disable pinch zoom on WebView2 Runtime version before 91.0.865.0,
+  ///   see <https://learn.microsoft.com/en-us/microsoft-edge/webview2/release-notes/archive?tabs=dotnetcsharp#10865-prerelease>
+  ///
+  /// - **macOS / Linux / Android / iOS**: Unsupported
   pub zoom_hotkeys_enabled: bool,
 
   /// Whether load the provided html string to [`WebView`].
@@ -635,8 +633,8 @@ struct WebViewAttributes<'a> {
   /// if you wish to send requests with native `fetch` and `XmlHttpRequest` APIs. Here are the
   /// different Origin headers across platforms:
   ///
-  /// - macOS, iOS and Linux: `<scheme_name>://<path>` (so it will be `wry://path/to/page/`).
-  /// - Windows and Android: `http://<scheme_name>.<path>` by default (so it will be `http://wry.path/to/page`). To use `https` instead of `http`, use [`WebViewBuilderExtWindows::with_https_scheme`] and [`WebViewBuilderExtAndroid::with_https_scheme`].
+  /// - macOS, iOS and Linux: `<scheme_name>://<path>` (so it will be `wry://path/to/page`).
+  /// - Windows and Android: `http://<scheme_name>.<path>` by default (so it will be `http://wry.path/to/page`). To use `https` instead of `http`, use [`WebViewBuilderExtWindows::with_https_scheme`] and [`WebViewBuilderExtAndroid::with_https_scheme`]. On Android, a protocol mapped to a host with [`WebViewBuilderExtAndroid::with_custom_protocol_host`] uses `https://<host>/<path>` instead.
   ///
   /// # Reading assets on mobile
   ///
@@ -644,7 +642,7 @@ struct WebViewAttributes<'a> {
   ///   locate your files in those directories. For more information, see [Loading in-app content](https://developer.android.com/guide/webapps/load-local-content) page.
   /// - iOS: To get the path of your assets, you can call [`CFBundle::resources_path`](https://docs.rs/core-foundation/latest/core_foundation/bundle/struct.CFBundle.html#method.resources_path). So url like `wry://assets/index.html` could get the html file in assets directory.
   pub custom_protocols:
-    HashMap<String, Box<dyn Fn(WebViewId, Request<Vec<u8>>, RequestAsyncResponder)>>,
+    HashMap<String, Box<dyn Fn(WebViewId, Request<Vec<u8>>, RequestAsyncResponder) + Send + Sync>>,
 
   /// The IPC handler to receive the message from Javascript on webview
   /// using `window.ipc.postMessage("insert_message_here")` to host Rust code.
@@ -652,11 +650,19 @@ struct WebViewAttributes<'a> {
 
   /// A handler closure to process incoming [`DragDropEvent`] of the webview.
   ///
-  /// # Blocking OS Default Behavior
+  /// ## Blocking OS Default Behavior
+  ///
   /// Return `true` in the callback to block the OS' default behavior.
   ///
   /// Note, that if you do block this behavior, it won't be possible to drop files on `<input type="file">` forms.
   /// Also note, that it's not possible to manually set the value of a `<input type="file">` via JavaScript for security reasons.
+  ///
+  /// ## Platform-specific:
+  ///
+  /// - **Windows:** This will disable the HTML Drag and Drop APIs like `draggable="true"`,
+  ///   since we replace the drag drop handler of WebView 2 on Windows.
+  ///   `handler`'s return value is ignored on Windows.
+  /// - **Android / iOS:** Unsupported.
   pub drag_drop_handler: Option<Box<dyn Fn(DragDropEvent) -> bool>>,
 
   /// A navigation handler to decide if incoming url is allowed to navigate.
@@ -667,7 +673,7 @@ struct WebViewAttributes<'a> {
 
   /// A download started handler to manage incoming downloads.
   ///
-  /// The closure takes two parameters, the first is a `String` representing the url being downloaded from and and the
+  /// The closure takes two parameters, the first is a `String` representing the url being downloaded from and the
   /// second is a mutable `PathBuf` reference that (possibly) represents where the file will be downloaded to. The latter
   /// parameter can be used to set the download location by assigning a new path to it, the assigned path _must_ be
   /// absolute. The closure returns a `bool` to allow or deny the download.
@@ -738,7 +744,7 @@ struct WebViewAttributes<'a> {
   /// Set a handler closure to process the change of the webview's document title.
   pub document_title_changed_handler: Option<Box<dyn Fn(String)>>,
 
-  /// Run the WebView with incognito mode. Note that WebContext will be ingored if incognito is
+  /// Run the WebView with incognito mode. Note that WebContext will be ignored if incognito is
   /// enabled.
   ///
   /// ## Platform-specific:
@@ -770,7 +776,7 @@ struct WebViewAttributes<'a> {
 
   /// The webview bounds. Defaults to `x: 0, y: 0, width: 200, height: 200`.
   /// This is only effective if the webview was created by [`WebViewBuilder::new_as_child`]
-  /// or on Linux, if was created by [`WebViewExtUnix::new_gtk`] or [`WebViewBuilderExtUnix::new_gtk`] with [`gtk::Fixed`].
+  /// or on Linux, if was created by [`WebViewExtUnix::new_gtk`] or [`WebViewBuilderExtUnix::build_gtk`] with [`gtk::Fixed`].
   pub bounds: Option<Rect>,
 
   /// Whether background throttling should be disabled.
@@ -791,6 +797,39 @@ struct WebViewAttributes<'a> {
   /// Whether JavaScript should be disabled.
   pub javascript_disabled: bool,
 
+  /// A handler to intercept permission requests from the webview.
+  ///
+  /// The handler receives the [`PermissionKind`] and should return
+  /// the desired [`PermissionResponse`].
+  ///
+  /// > [!NOTE]
+  /// > This handler only triggers for new permission requests. If the user has already
+  /// > allowed or denied a permission persistently within the webview, the browser
+  /// > will use the saved preference instead of calling this handler.
+  ///
+  /// ## Platform-specific:
+  ///
+  /// - **Windows**: Fully supported via WebView2's PermissionRequested event.
+  /// - **macOS / iOS**: Fully supported via WKUIDelegate's requestMediaCapturePermission.
+  /// - **Linux**: Fully supported via WebKitGTK's permission-request signal.
+  /// - **Android**: Supported via JNI bridge for geolocation, microphone, camera,
+  ///   protected media, and MIDI requests. Android runtime permissions may still
+  ///   trigger native OS prompts before access is granted.
+  ///
+  /// ## Example
+  ///
+  /// ```no_run
+  /// # use wry::{WebViewBuilder, PermissionKind, PermissionResponse};
+  /// let webview = WebViewBuilder::new()
+  ///     .with_permission_handler(|kind| {
+  ///         match kind {
+  ///             PermissionKind::Microphone => PermissionResponse::Allow,
+  ///             PermissionKind::Camera => PermissionResponse::Allow,
+  ///             _ => PermissionResponse::Default,
+  ///         }
+  ///     });
+  /// ```
+  pub permission_handler: Option<Box<dyn Fn(PermissionKind) -> PermissionResponse + Send + Sync>>,
   /// Controls the WebView's browser-level general autofill behavior.
   ///
   /// **This option does not disable password or credit card autofill.**
@@ -850,6 +889,7 @@ impl Default for WebViewAttributes<'_> {
       }),
       background_throttling: None,
       javascript_disabled: false,
+      permission_handler: None,
       general_autofill_enabled: true,
     }
   }
@@ -923,7 +963,7 @@ impl<'a> WebViewBuilder<'a> {
   ///
   /// The color uses the RGBA format.
   ///
-  /// ## Platfrom-specific:
+  /// ## Platform-specific:
   ///
   /// - **macOS**: Disables the default white WKWebView background via the `drawsBackground` KVC key
   ///   (same as the `transparent` feature) and sets `underPageBackgroundColor` (macOS 12+) for overscroll areas.
@@ -1014,7 +1054,7 @@ impl<'a> WebViewBuilder<'a> {
   ///
   /// The closure takes a [Request] and returns a [Response]
   ///
-  /// When registering a custom protocol with the same name, only the last regisered one will be used.
+  /// When registering a custom protocol with the same name, only the last registered one will be used.
   ///
   /// # Warning
   ///
@@ -1024,7 +1064,7 @@ impl<'a> WebViewBuilder<'a> {
   /// different Origin headers across platforms:
   ///
   /// - macOS, iOS and Linux: `<scheme_name>://<path>` (so it will be `wry://path/to/page).
-  /// - Windows and Android: `http://<scheme_name>.<path>` by default (so it will be `http://wry.path/to/page`). To use `https` instead of `http`, use [`WebViewBuilderExtWindows::with_https_scheme`] and [`WebViewBuilderExtAndroid::with_https_scheme`].
+  /// - Windows and Android: `http://<scheme_name>.<path>` by default (so it will be `http://wry.path/to/page`). To use `https` instead of `http`, use [`WebViewBuilderExtWindows::with_https_scheme`] and [`WebViewBuilderExtAndroid::with_https_scheme`]. On Android, a protocol mapped to a host with [`WebViewBuilderExtAndroid::with_custom_protocol_host`] uses `https://<host>/<path>` instead.
   ///
   /// # Reading assets on mobile
   ///
@@ -1034,10 +1074,9 @@ impl<'a> WebViewBuilder<'a> {
   ///   elsewhere in Android (provided the app has appropriate access), but not from the `assets`
   ///   folder which lives within the apk. For the cases where this can be used, it works the same as in macOS and Linux.
   /// - iOS: To get the path of your assets, you can call [`CFBundle::resources_path`](https://docs.rs/core-foundation/latest/core_foundation/bundle/struct.CFBundle.html#method.resources_path). So url like `wry://assets/index.html` could get the html file in assets directory.
-  #[cfg(feature = "protocol")]
   pub fn with_custom_protocol<F>(mut self, name: String, handler: F) -> Self
   where
-    F: Fn(WebViewId, Request<Vec<u8>>) -> Response<Cow<'static, [u8]>> + 'static,
+    F: Fn(WebViewId, Request<Vec<u8>>) -> Response<Cow<'static, [u8]>> + Send + Sync + 'static,
   {
     #[cfg(any(
       target_os = "linux",
@@ -1072,7 +1111,7 @@ impl<'a> WebViewBuilder<'a> {
 
   /// Same as [`Self::with_custom_protocol`] but with an asynchronous responder.
   ///
-  /// When registering a custom protocol with the same name, only the last regisered one will be used.
+  /// When registering a custom protocol with the same name, only the last registered one will be used.
   ///
   /// # Warning
   ///
@@ -1082,7 +1121,7 @@ impl<'a> WebViewBuilder<'a> {
   /// different Origin headers across platforms:
   ///
   /// - macOS, iOS and Linux: `<scheme_name>://<path>` (so it will be `wry://path/to/page).
-  /// - Windows and Android: `http://<scheme_name>.<path>` by default (so it will be `http://wry.path/to/page`). To use `https` instead of `http`, use [`WebViewBuilderExtWindows::with_https_scheme`] and [`WebViewBuilderExtAndroid::with_https_scheme`].
+  /// - Windows and Android: `http://<scheme_name>.<path>` by default (so it will be `http://wry.path/to/page`). To use `https` instead of `http`, use [`WebViewBuilderExtWindows::with_https_scheme`] and [`WebViewBuilderExtAndroid::with_https_scheme`]. On Android, a protocol mapped to a host with [`WebViewBuilderExtAndroid::with_custom_protocol_host`] uses `https://<host>/<path>` instead.
   ///
   /// # Examples
   ///
@@ -1099,10 +1138,9 @@ impl<'a> WebViewBuilder<'a> {
   ///     });
   ///   });
   /// ```
-  #[cfg(feature = "protocol")]
   pub fn with_asynchronous_custom_protocol<F>(mut self, name: String, handler: F) -> Self
   where
-    F: Fn(WebViewId, Request<Vec<u8>>, RequestAsyncResponder) + 'static,
+    F: Fn(WebViewId, Request<Vec<u8>>, RequestAsyncResponder) + Send + Sync + 'static,
   {
     #[cfg(any(
       target_os = "linux",
@@ -1134,7 +1172,9 @@ impl<'a> WebViewBuilder<'a> {
   ///
   /// ## Platform-specific
   ///
-  /// - **Linux / Android**: The request URL is not supported on iframes and the main frame URL is used instead.
+  /// - **Linux**: The request URL is not supported on iframes and the main frame URL is used instead.
+  /// - **Android**: Messages from iframes use the iframe's origin instead of its URL, and opaque origins use `about:blank`.
+  ///   WebViews without `WebViewFeature.WEB_MESSAGE_LISTENER` use the tracked main frame URL for every frame, which may be stale or `about:blank` until `onPageStarted` runs.
   pub fn with_ipc_handler<F>(mut self, handler: F) -> Self
   where
     F: Fn(Request<String>) + 'static,
@@ -1143,13 +1183,21 @@ impl<'a> WebViewBuilder<'a> {
     self
   }
 
-  /// Set a handler closure to process incoming [`DragDropEvent`] of the webview.
+  /// A handler closure to process incoming [`DragDropEvent`] of the webview.
   ///
-  /// # Blocking OS Default Behavior
+  /// ## Blocking OS Default Behavior
+  ///
   /// Return `true` in the callback to block the OS' default behavior.
   ///
   /// Note, that if you do block this behavior, it won't be possible to drop files on `<input type="file">` forms.
   /// Also note, that it's not possible to manually set the value of a `<input type="file">` via JavaScript for security reasons.
+  ///
+  /// ## Platform-specific:
+  ///
+  /// - **Windows:** This will disable the HTML Drag and Drop APIs like `draggable="true"`,
+  ///   since we replace the drag drop handler of WebView 2 on Windows.
+  ///   `handler`'s return value is ignored on Windows.
+  /// - **Android / iOS:** Unsupported.
   pub fn with_drag_drop_handler<F>(mut self, handler: F) -> Self
   where
     F: Fn(DragDropEvent) -> bool + 'static,
@@ -1169,7 +1217,9 @@ impl<'a> WebViewBuilder<'a> {
   ///
   /// - **Windows and Android:** if the URL's scheme is a registered custom protocol,
   ///   a work around is used that changes the URL this navigates to
-  ///   from `{protocol}://localhost/abc` to `{http_or_https}://{protocol}.localhost/abc`
+  ///   from `{protocol}://localhost/abc` to `{http_or_https}://{protocol}.localhost/abc`,
+  ///   or to `https://{host}/abc` on Android when the protocol is mapped to a host with
+  ///   [`WebViewBuilderExtAndroid::with_custom_protocol_host`]
   pub fn with_url_and_headers(mut self, url: impl Into<String>, headers: http::HeaderMap) -> Self {
     self.attrs.url = Some(url.into());
     self.attrs.headers = Some(headers);
@@ -1187,7 +1237,9 @@ impl<'a> WebViewBuilder<'a> {
   ///
   /// - **Windows and Android:** if the URL's scheme is a registered custom protocol,
   ///   a work around is used that changes the URL this navigates to
-  ///   from `{protocol}://localhost/abc` to `{http_or_https}://{protocol}.localhost/abc`
+  ///   from `{protocol}://localhost/abc` to `{http_or_https}://{protocol}.localhost/abc`,
+  ///   or to `https://{host}/abc` on Android when the protocol is mapped to a host with
+  ///   [`WebViewBuilderExtAndroid::with_custom_protocol_host`]
   pub fn with_url(mut self, url: impl Into<String>) -> Self {
     self.attrs.url = Some(url.into());
     self.attrs.headers = None;
@@ -1264,9 +1316,49 @@ impl<'a> WebViewBuilder<'a> {
     self
   }
 
+  /// Set a handler to intercept permission requests from the webview.
+  ///
+  /// The handler receives the [`PermissionKind`] and should return
+  /// the desired [`PermissionResponse`].
+  ///
+  /// > [!NOTE]
+  /// > This handler only triggers for new permission requests. If the user has already
+  /// > allowed or denied a permission persistently within the webview, the browser
+  /// > will use the saved preference instead of calling this handler.
+  ///
+  /// ## Platform-specific:
+  ///
+  /// - **Windows**: Fully supported via WebView2's PermissionRequested event.
+  /// - **macOS / iOS**: Fully supported via WKUIDelegate's requestMediaCapturePermission.
+  /// - **Linux**: Fully supported via WebKitGTK's permission-request signal.
+  /// - **Android**: Supported via JNI bridge for geolocation, microphone, camera,
+  ///   protected media, and MIDI requests. Android runtime permissions may still
+  ///   trigger native OS prompts before access is granted.
+  ///
+  /// ## Example
+  ///
+  /// ```no_run
+  /// # use wry::{WebViewBuilder, PermissionKind, PermissionResponse};
+  /// let webview = WebViewBuilder::new()
+  ///     .with_permission_handler(|kind| {
+  ///         match kind {
+  ///             PermissionKind::Microphone => PermissionResponse::Allow,
+  ///             PermissionKind::Camera => PermissionResponse::Allow,
+  ///             _ => PermissionResponse::Default,
+  ///         }
+  ///     });
+  /// ```
+  pub fn with_permission_handler<F>(mut self, handler: F) -> Self
+  where
+    F: Fn(PermissionKind) -> PermissionResponse + Send + Sync + 'static,
+  {
+    self.attrs.permission_handler = Some(Box::new(handler));
+    self
+  }
+
   /// Set a download started handler to manage incoming downloads.
   ///
-  /// The closure takes two parameters, the first is a `String` representing the url being downloaded from and and the
+  /// The closure takes two parameters, the first is a `String` representing the url being downloaded from and the
   /// second is a mutable `PathBuf` reference that (possibly) represents where the file will be downloaded to. The latter
   /// parameter can be used to set the download location by assigning a new path to it, the assigned path _must_ be
   /// absolute. The closure returns a `bool` to allow or deny the download.
@@ -1316,10 +1408,6 @@ impl<'a> WebViewBuilder<'a> {
   ///
   /// The closure take the URL to open and the window features object and returns [`NewWindowResponse`] to determine whether the window should open.
   ///
-  /// ## Platform-specific:
-  ///
-  /// - **Windows**: The closure is executed on a separate thread to prevent a deadlock.
-  ///
   /// [window.open]: https://developer.mozilla.org/en-US/docs/Web/API/Window/open
   pub fn with_new_window_req_handler(
     mut self,
@@ -1348,7 +1436,7 @@ impl<'a> WebViewBuilder<'a> {
     self
   }
 
-  /// Run the WebView with incognito mode. Note that WebContext will be ingored if incognito is
+  /// Run the WebView with incognito mode. Note that WebContext will be ignored if incognito is
   /// enabled.
   ///
   /// ## Platform-specific:
@@ -1370,10 +1458,9 @@ impl<'a> WebViewBuilder<'a> {
     self
   }
 
-  /// Set a proxy configuration for the webview.
+  /// Set a proxy configuration for the webview. Supports HTTP CONNECT and SOCKSv5 proxies
   ///
-  /// - **macOS**: Requires macOS 14.0+ and the `mac-proxy` feature flag to be enabled. Supports HTTP CONNECT and SOCKSv5 proxies.
-  /// - **Windows / Linux**: Supports HTTP CONNECT and SOCKSv5 proxies.
+  /// - **macOS**: Requires macOS 14.0+ and the `mac-proxy` feature flag to be enabled.
   /// - **Android / iOS:** Not supported.
   pub fn with_proxy_config(mut self, configuration: ProxyConfig) -> Self {
     self.attrs.proxy_config = Some(configuration);
@@ -1391,7 +1478,9 @@ impl<'a> WebViewBuilder<'a> {
   }
 
   /// Specify the webview position relative to its parent if it will be created as a child
-  /// or if created using [`WebViewBuilderExtUnix::new_gtk`] with [`gtk::Fixed`].
+  /// or if created using [`WebViewBuilderExtUnix::build_gtk`] with [`gtk::Fixed`].
+  ///
+  /// See [`WebView::set_bounds`] for the Windows and macOS child coordinate space and units.
   ///
   /// Defaults to `x: 0, y: 0, width: 200, height: 200`.
   pub fn with_bounds(mut self, bounds: Rect) -> Self {
@@ -1448,9 +1537,9 @@ impl<'a> WebViewBuilder<'a> {
   ///
   /// # Platform-specific:
   ///
-  /// - **Linux**: Only X11 is supported, if you want to support Wayland too, use [`WebViewBuilderExtUnix::new_gtk`].
+  /// - **Linux**: Only X11 is supported, if you want to support Wayland too, use [`WebViewBuilderExtUnix::build_gtk`].
   ///
-  ///   Although this methods only needs an X11 window handle, we use webkit2gtk, so you still need to initialize gtk
+  ///   Although this method only needs an X11 window handle, we use webkit2gtk, so you still need to initialize gtk
   ///   by callling [`gtk::init`] and advance its loop alongside your event loop using [`gtk::main_iteration_do`].
   ///   Checkout the [Platform Considerations](https://docs.rs/wry/latest/wry/#platform-considerations) section in the crate root documentation.
   /// - **Windows**: The webview will auto-resize when the passed handle is resized.
@@ -1481,7 +1570,7 @@ impl<'a> WebViewBuilder<'a> {
   ///   Checkout the [Platform Considerations](https://docs.rs/wry/latest/wry/#platform-considerations) section in the crate root documentation.
   ///
   ///   If you want to support child webviews on X11 and Wayland at the same time,
-  ///   we recommend using [`WebViewBuilderExtUnix::new_gtk`] with [`gtk::Fixed`].
+  ///   we recommend using [`WebViewBuilderExtUnix::build_gtk`] with [`gtk::Fixed`].
   /// - **Android/iOS:** Unsupported.
   ///
   /// # Panics:
@@ -1677,6 +1766,7 @@ pub(crate) struct PlatformSpecificWebViewAttributes {
   extension_path: Option<PathBuf>,
   default_context_menus: bool,
   environment: Option<ICoreWebView2Environment>,
+  profile_name: Option<String>,
 }
 
 #[cfg(windows)]
@@ -1692,6 +1782,7 @@ impl Default for PlatformSpecificWebViewAttributes {
       browser_extensions_enabled: false,
       extension_path: None,
       environment: None,
+      profile_name: None,
     }
   }
 }
@@ -1776,6 +1867,19 @@ pub trait WebViewBuilderExtWindows {
   /// Set the environment for the webview.
   /// Useful if you need to share the same environment, for instance when using the [`WebViewBuilder::with_new_window_req_handler`].
   fn with_environment(self, environment: ICoreWebView2Environment) -> Self;
+
+  /// Set the WebView2 profile name for this webview. Webviews with different
+  /// profile names within the same environment have isolated cookies, storage,
+  /// IndexedDB, cache, and other site data, while sharing the runtime.
+  ///
+  /// When `None` (the default), the webview uses the unnamed default profile.
+  ///
+  /// See <https://learn.microsoft.com/en-us/microsoft-edge/webview2/concepts/multi-profile-support>
+  /// for the underlying WebView2 multi-profile feature.
+  ///
+  /// Profile names must follow the WebView2 naming rules (alphanumeric, `.`,
+  /// `_`, `-`, ` `, up to 64 chars, not starting/ending with `.` or ` `).
+  fn with_profile_name<S: Into<String>>(self, name: S) -> Self;
 }
 
 #[cfg(windows)]
@@ -1824,6 +1928,11 @@ impl WebViewBuilderExtWindows for WebViewBuilder<'_> {
     self.platform_specific.environment.replace(environment);
     self
   }
+
+  fn with_profile_name<S: Into<String>>(mut self, name: S) -> Self {
+    self.platform_specific.profile_name = Some(name.into());
+    self
+  }
 }
 
 #[cfg(target_os = "android")]
@@ -1837,9 +1946,9 @@ pub(crate) struct PlatformSpecificWebViewAttributes {
         + 'static,
     >,
   >,
-  with_asset_loader: bool,
   asset_loader_domain: Option<String>,
   https_scheme: bool,
+  custom_protocol_hosts: Vec<(String, String)>,
 }
 
 #[cfg(target_os = "android")]
@@ -1860,7 +1969,6 @@ pub trait WebViewBuilderExtAndroid {
   /// String, similar to [`with_custom_protocol`], but also sets the WebViewAssetLoader with the
   /// necessary domain (which is fixed as `<protocol>.assets`). This cannot be used in conjunction
   /// to `with_custom_protocol` for Android, as it changes the way in which requests are handled.
-  #[cfg(feature = "protocol")]
   fn with_asset_loader(self, protocol: String) -> Self;
 
   /// Determines whether the custom protocols should use `https://<scheme>.localhost` instead of the default `http://<scheme>.localhost`.
@@ -1870,6 +1978,26 @@ pub trait WebViewBuilderExtAndroid {
   ///
   /// The default value is `false`.
   fn with_https_scheme(self, enabled: bool) -> Self;
+
+  /// Serves the custom `protocol` from `https://<host>` instead of `http(s)://<protocol>.localhost`,
+  /// for example to link the host to the app with [Digital Asset Links](https://developers.google.com/digital-asset-links).
+  /// The handler still receives `<protocol>://localhost/<path>` URIs. Requests to the host over `http`, on another port
+  /// or from a service worker get `403 Forbidden`, and setting this replaces the process-wide service worker client.
+  /// Only the initial URL is rewritten, so pass `https://<host>/<path>` to [`WebView::load_url`].
+  ///
+  /// Building fails with [`Error::InvalidCustomProtocolHost`] if `host` isn't a lowercase domain name such as
+  /// `app.example.com`, `protocol` isn't registered, either is already mapped, or [`Self::with_asset_loader`] is set.
+  ///
+  /// ## Warning
+  ///
+  /// Requests redirected to the host and WebSocket connections to it can reach the real server, including the
+  /// body of a form POST redirected to the host with `307` or `308`. The real server's response to that POST is
+  /// rendered at the app's origin, where its scripts can use the app's storage and IPC, before wry replaces it
+  /// with the local page. If the local response isn't a page, such as a download, the real server's page stays.
+  /// So the host's server must answer every request except `GET /.well-known/assetlinks.json` with an empty-body
+  /// error status such as `404` (error pages with a body are rendered too), optionally with
+  /// `Content-Security-Policy: sandbox`.
+  fn with_custom_protocol_host(self, protocol: String, host: String) -> Self;
 }
 
 #[cfg(target_os = "android")]
@@ -1887,7 +2015,6 @@ impl WebViewBuilderExtAndroid for WebViewBuilder<'_> {
     self
   }
 
-  #[cfg(feature = "protocol")]
   fn with_asset_loader(mut self, protocol: String) -> Self {
     // register custom protocol with empty Response return,
     // this is necessary due to the need of fixing a domain
@@ -1898,13 +2025,20 @@ impl WebViewBuilderExtAndroid for WebViewBuilder<'_> {
         api.respond(Response::builder().body(Vec::new()).unwrap());
       }),
     );
-    self.platform_specific.with_asset_loader = true;
-    self.platform_specific.asset_loader_domain = Some(format!("{}.assets", protocol));
+    self.platform_specific.asset_loader_domain = Some(format!("{protocol}.assets"));
     self
   }
 
   fn with_https_scheme(mut self, enabled: bool) -> Self {
     self.platform_specific.https_scheme = enabled;
+    self
+  }
+
+  fn with_custom_protocol_host(mut self, protocol: String, host: String) -> Self {
+    self
+      .platform_specific
+      .custom_protocol_hosts
+      .push((protocol, host));
     self
   }
 }
@@ -1932,8 +2066,8 @@ pub(crate) struct PlatformSpecificWebViewAttributes {
 pub trait WebViewBuilderExtUnix<'a> {
   /// Consume the builder and create the webview inside a GTK container widget, such as GTK window.
   ///
-  /// - If the container is [`gtk::Box`], it is added using [`Box::pack_start(webview, true, true, 0)`](gtk::prelude::BoxExt::pack_start).
-  /// - If the container is [`gtk::Fixed`], its [size request](gtk::prelude::WidgetExt::set_size_request) will be set using the (width, height) bounds passed in
+  /// - If the container is [`gtk::Box`], or a type derived from it, it is added using [`Box::pack_start(webview, true, true, 0)`](gtk::prelude::BoxExt::pack_start).
+  /// - If the container is [`gtk::Fixed`], or a type derived from it, its [size request](gtk::prelude::WidgetExt::set_size_request) will be set using the (width, height) bounds passed in
   ///   and will be added to the container using [`Fixed::put`](gtk::prelude::FixedExt::put) using the (x, y) bounds passed in.
   /// - For all other containers, it will be added using [`gtk::prelude::ContainerExt::add`]
   ///
@@ -2011,7 +2145,8 @@ impl WebView {
   /// Evaluate and run javascript code with callback function. The evaluation result will be
   /// serialized into a JSON string and passed to the callback function.
   ///
-  /// Exception is ignored because of the limitation on windows. You can catch it yourself and return as string as a workaround.
+  /// Exception is ignored because of the limitation on Android and Windows WebView2 before 121.0.2277.86.
+  /// You can catch it yourself and return as string as a workaround.
   pub fn evaluate_script_with_callback(
     &self,
     js: &str,
@@ -2102,7 +2237,7 @@ impl WebView {
   ///
   /// The color uses the RGBA format.
   ///
-  /// ## Platfrom-specific:
+  /// ## Platform-specific:
   ///
   /// - **macOS**: Disables the default white WKWebView background via the `drawsBackground` KVC key
   ///   (same as the `transparent` feature) and sets `underPageBackgroundColor` (macOS 12+) for overscroll areas.
@@ -2123,6 +2258,24 @@ impl WebView {
     self.webview.reload()
   }
 
+  /// Go to the next page.
+  pub fn go_forward(&self) -> Result<()> {
+    self.webview.go_forward()
+  }
+
+  /// Go to the previous page.
+  pub fn go_back(&self) -> Result<()> {
+    self.webview.go_back()
+  }
+
+  pub fn can_go_forward(&self) -> Result<bool> {
+    self.webview.can_go_forward()
+  }
+
+  pub fn can_go_back(&self) -> Result<bool> {
+    self.webview.can_go_back()
+  }
+
   /// Navigate to the specified url using the specified headers
   pub fn load_url_with_headers(&self, url: &str, headers: http::HeaderMap) -> Result<()> {
     self.webview.load_url_with_headers(url, headers)
@@ -2138,14 +2291,34 @@ impl WebView {
     self.webview.clear_all_browsing_data()
   }
 
+  /// Get the webview bounds.
+  ///
+  /// On Windows, a child webview's position is relative to the top-left of its
+  /// parent window's client area. The position and size are returned in physical pixels.
   pub fn bounds(&self) -> Result<Rect> {
     self.webview.bounds()
   }
 
   /// Set the webview bounds.
   ///
-  /// This is only effective if the webview was created as a child
-  /// or created using [`WebViewBuilderExtUnix::new_gtk`] with [`gtk::Fixed`].
+  /// Use this method with a webview created using [`WebViewBuilder::build_as_child`]
+  /// or [`WebViewBuilderExtUnix::build_gtk`] with [`gtk::Fixed`].
+  ///
+  /// # Platform-specific:
+  ///
+  /// - **Windows:** For a child webview, the origin is the top-left of the
+  ///   parent window's client area. Logical position and size are converted
+  ///   using the native webview window's DPI scale factor. Physical values
+  ///   are used directly. If the rectangle comes from CSS pixels relative
+  ///   to the parent client area, convert it using the measuring page's
+  ///   `window.devicePixelRatio` and pass physical values.
+  /// - **macOS:** For a child webview, the origin is the top-left of the parent
+  ///   `NSView`. Physical values are converted to points using the window's
+  ///   `backingScaleFactor`. Logical values are in points. This has no effect
+  ///   on other webviews.
+  /// - **Linux:** Physical values are converted to logical values using the
+  ///   GTK scale factor of the webview. For a child webview created on X11, the
+  ///   origin is the top-left of the parent X11 window.
   pub fn set_bounds(&self, bounds: Rect) -> Result<()> {
     self.webview.set_bounds(bounds)
   }
@@ -2255,6 +2428,9 @@ pub trait WebViewExtWindows {
 
   /// Attaches this webview to the given HWND and removes it from the current one.
   fn reparent(&self, hwnd: isize) -> Result<()>;
+
+  /// Returns the child HWND hosting this webview.
+  fn hwnd(&self) -> windows::Win32::Foundation::HWND;
 }
 
 #[cfg(target_os = "windows")]
@@ -2282,6 +2458,11 @@ impl WebViewExtWindows for WebView {
   fn reparent(&self, hwnd: isize) -> Result<()> {
     self.webview.reparent(hwnd)
   }
+
+  /// Returns the child HWND hosting this webview.
+  fn hwnd(&self) -> windows::Win32::Foundation::HWND {
+    self.webview.hwnd()
+  }
 }
 
 /// Additional methods on `WebView` that are specific to Linux.
@@ -2289,8 +2470,8 @@ impl WebViewExtWindows for WebView {
 pub trait WebViewExtUnix: Sized {
   /// Create the webview inside a GTK container widget, such as GTK window.
   ///
-  /// - If the container is [`gtk::Box`], it is added using [`Box::pack_start(webview, true, true, 0)`](gtk::prelude::BoxExt::pack_start).
-  /// - If the container is [`gtk::Fixed`], its [size request](gtk::prelude::WidgetExt::set_size_request) will be set using the (width, height) bounds passed in
+  /// - If the container is [`gtk::Box`], or a type derived from it, it is added using [`Box::pack_start(webview, true, true, 0)`](gtk::prelude::BoxExt::pack_start).
+  /// - If the container is [`gtk::Fixed`], or a type derived from it, its [size request](gtk::prelude::WidgetExt::set_size_request) will be set using the (width, height) bounds passed in
   ///   and will be added to the container using [`Fixed::put`](gtk::prelude::FixedExt::put) using the (x, y) bounds passed in.
   /// - For all other containers, it will be added using [`gtk::prelude::ContainerExt::add`]
   ///
@@ -2305,6 +2486,8 @@ pub trait WebViewExtUnix: Sized {
   fn webview(&self) -> webkit2gtk::WebView;
 
   /// Attaches this webview to the given Widget and removes it from the current one.
+  ///
+  /// A webview that moves from one [`gtk::Fixed`] to another keeps its position.
   fn reparent<W>(&self, widget: &W) -> Result<()>
   where
     W: gtk::prelude::IsA<gtk::Container>;
