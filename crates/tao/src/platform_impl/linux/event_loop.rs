@@ -9,14 +9,14 @@ use std::{
   process,
   rc::Rc,
   sync::atomic::{AtomicBool, Ordering},
-  time::Instant,
+  time::{Duration, Instant},
 };
 
 use cairo::{RectangleInt, Region};
 use crossbeam_channel::SendError;
 use gdk::{Cursor, CursorType, EventKey, EventMask, ScrollDirection, WindowEdge, WindowState};
 use gio::Cancellable;
-use glib::{source::Priority, MainContext};
+use glib::MainContext;
 use gtk::{
   cairo, gdk, gio,
   glib::{self},
@@ -59,9 +59,11 @@ pub struct EventLoopWindowTarget<T> {
   /// Window Ids of the application
   pub(crate) windows: Rc<RefCell<HashSet<WindowId>>>,
   /// Window requests sender
-  pub(crate) window_requests_tx: glib::Sender<(WindowId, WindowRequest)>,
+  pub(crate) window_requests_tx: async_channel::Sender<(WindowId, WindowRequest)>,
   /// Draw event sender
   pub(crate) draw_tx: crossbeam_channel::Sender<WindowId>,
+  /// Theme set by the application, which system theme changes must not override
+  pub(crate) explicit_theme: Rc<Cell<Option<Theme>>>,
   _marker: std::marker::PhantomData<T>,
 }
 
@@ -161,7 +163,7 @@ impl<T> EventLoopWindowTarget<T> {
   pub fn set_progress_bar(&self, progress: ProgressBarState) {
     if let Err(e) = self
       .window_requests_tx
-      .send((WindowId::dummy(), WindowRequest::ProgressBarState(progress)))
+      .send_blocking((WindowId::dummy(), WindowRequest::ProgressBarState(progress)))
     {
       log::warn!("Fail to send update progress bar request: {e}");
     }
@@ -169,7 +171,7 @@ impl<T> EventLoopWindowTarget<T> {
 
   #[inline]
   pub fn set_badge_count(&self, count: Option<i64>, desktop_filename: Option<String>) {
-    if let Err(e) = self.window_requests_tx.send((
+    if let Err(e) = self.window_requests_tx.send_blocking((
       WindowId::dummy(),
       WindowRequest::BadgeCount(count, desktop_filename),
     )) {
@@ -181,7 +183,7 @@ impl<T> EventLoopWindowTarget<T> {
   pub fn set_theme(&self, theme: Option<Theme>) {
     if let Err(e) = self
       .window_requests_tx
-      .send((WindowId::dummy(), WindowRequest::SetTheme(theme)))
+      .send_blocking((WindowId::dummy(), WindowRequest::SetTheme(theme)))
     {
       log::warn!("Fail to send update theme request: {e}");
     }
@@ -243,7 +245,7 @@ impl<T: 'static> EventLoop<T> {
     let user_event_tx = event_tx.clone();
 
     // Create event loop window target.
-    let (window_requests_tx, window_requests_rx) = glib::MainContext::channel(Priority::default());
+    let (window_requests_tx, window_requests_rx) = async_channel::unbounded();
     let display = gdk::Display::default()
       .expect("GdkDisplay not found. This usually means `gkt_init` hasn't called yet.");
     let window_target = EventLoopWindowTarget {
@@ -252,28 +254,29 @@ impl<T: 'static> EventLoop<T> {
       windows: Rc::new(RefCell::new(HashSet::new())),
       window_requests_tx,
       draw_tx: draw_tx_,
+      explicit_theme: Rc::new(Cell::new(None)),
       _marker: std::marker::PhantomData,
     };
 
     // Spawn x11 thread to receive Device events.
     #[cfg(feature = "x11")]
     let run_device_thread = if window_target.is_x11() {
-      let (device_tx, device_rx) = glib::MainContext::channel(glib::Priority::default());
+      let (device_tx, device_rx) = async_channel::unbounded();
       let user_event_tx = user_event_tx.clone();
       let run_device_thread = Rc::new(AtomicBool::new(true));
       let run = run_device_thread.clone();
       device::spawn(device_tx);
-      device_rx.attach(Some(&context), move |event| {
-        if let Err(e) = user_event_tx.send(Event::DeviceEvent {
-          device_id: DEVICE_ID,
-          event,
-        }) {
-          log::warn!("Fail to send device event to event channel: {}", e);
-        }
-        if run.load(Ordering::Relaxed) {
-          glib::ControlFlow::Continue
-        } else {
-          glib::ControlFlow::Break
+      context.spawn_local(async move {
+        while let Ok(event) = device_rx.recv().await {
+          if let Err(e) = user_event_tx.send(Event::DeviceEvent {
+            device_id: DEVICE_ID,
+            event,
+          }) {
+            log::warn!("Fail to send device event to event channel: {}", e);
+          }
+          if !run.load(Ordering::Relaxed) {
+            break;
+          }
         }
       });
       Some(run_device_thread)
@@ -295,8 +298,10 @@ impl<T: 'static> EventLoop<T> {
       }
     }
 
+    let explicit_theme = window_target.explicit_theme.clone();
+
     // Window Request
-    window_requests_rx.attach(Some(&context), move |(id, request)| {
+    let mut handle_window_request = move |(id, request): (WindowId, _)| {
       if let Some(window) = app_.window_by_id(id.0) {
         match request {
           WindowRequest::Title(title) => window.set_title(&title),
@@ -465,6 +470,7 @@ impl<T: 'static> EventLoop<T> {
           WindowRequest::ProgressBarState(_) => unreachable!(),
           WindowRequest::BadgeCount(_, _) => unreachable!(),
           WindowRequest::SetTheme(_) => unreachable!(),
+          WindowRequest::SystemThemeChanged(_) => unreachable!(),
           WindowRequest::WireUpEvents {
             transparent,
             fullscreen,
@@ -941,7 +947,7 @@ impl<T: 'static> EventLoop<T> {
                 };
 
                 let rgba = background_color
-                  .map(|(r, g, b, a)| (r as f64, g as f64, b as f64, a as f64 / 255.0))
+                  .map(rgba_to_cairo)
                   .unwrap_or((0., 0., 0., 0.));
 
                 let rect = window
@@ -973,7 +979,21 @@ impl<T: 'static> EventLoop<T> {
           WindowRequest::BadgeCount(count, desktop_filename) => {
             taskbar.update_count(count, desktop_filename);
           }
-          WindowRequest::SetTheme(theme) => {
+          WindowRequest::SetTheme(_) | WindowRequest::SystemThemeChanged(_) => {
+            // A theme the application set explicitly wins over the system's,
+            // until the application sets `None` to follow the system again.
+            let theme = match request {
+              WindowRequest::SetTheme(theme) => {
+                explicit_theme.set(theme);
+                theme
+              }
+              WindowRequest::SystemThemeChanged(_) if explicit_theme.get().is_some() => return,
+              WindowRequest::SystemThemeChanged(theme) => Some(theme),
+              _ => unreachable!(),
+            };
+            // `None` means "follow the system", not light.
+            #[cfg(feature = "dbus")]
+            let theme = theme.or_else(|| super::portal::theme().ok());
             if let Some(settings) = Settings::default() {
               settings.set_gtk_application_prefer_dark_theme(theme == Some(Theme::Dark));
               // The dark preference is the application's, so every window changes with it.
@@ -998,7 +1018,11 @@ impl<T: 'static> EventLoop<T> {
           _ => unreachable!(),
         }
       }
-      glib::ControlFlow::Continue
+    };
+    context.spawn_local(async move {
+      while let Ok(request) = window_requests_rx.recv().await {
+        handle_window_request(request);
+      }
     });
 
     // Create event loop itself.
@@ -1088,6 +1112,7 @@ impl<T: 'static> EventLoop<T> {
         let mut state = EventState::NewStart;
         let exit_code = loop {
           let mut blocking = false;
+          let mut deadline = None;
           match state {
             EventState::NewStart => match control_flow {
               ControlFlow::ExitWithCode(code) => {
@@ -1133,6 +1158,7 @@ impl<T: 'static> EventLoop<T> {
                   state = EventState::EventQueue;
                 } else {
                   blocking = true;
+                  deadline = Some(requested_resume);
                 }
               }
               _ => {
@@ -1178,7 +1204,22 @@ impl<T: 'static> EventLoop<T> {
               }
             },
           }
+          // A blocking iteration only returns on a GLib event, so the deadline needs its own source.
+          let timer = deadline.map(|deadline| {
+            let delay = deadline.saturating_duration_since(Instant::now());
+            // GLib counts whole milliseconds; round up so the loop never wakes before the deadline.
+            let delay = Duration::from_millis(delay.as_nanos().div_ceil(1_000_000) as u64);
+            let timer = glib::timeout_source_new(delay, None, glib::Priority::DEFAULT, || {
+              glib::ControlFlow::Break
+            });
+            timer.attach(Some(&context));
+            timer
+          });
           gtk::main_iteration_do(blocking);
+          if let Some(timer) = timer {
+            // No-op if the timer already fired.
+            timer.destroy();
+          }
         };
         if let Some(run_device_thread) = run_device_thread {
           run_device_thread.store(false, Ordering::Relaxed);
@@ -1336,4 +1377,14 @@ impl ResizeDirection {
       ResizeDirection::West => WindowEdge::West,
     }
   }
+}
+
+/// Converts an RGBA color with 0–255 channels to the 0.0–1.0 channels cairo expects.
+fn rgba_to_cairo((r, g, b, a): crate::window::RGBA) -> (f64, f64, f64, f64) {
+  (
+    r as f64 / 255.0,
+    g as f64 / 255.0,
+    b as f64 / 255.0,
+    a as f64 / 255.0,
+  )
 }

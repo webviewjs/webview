@@ -3,139 +3,25 @@
 // SPDX-License-Identifier: Apache-2.0
 
 use std::{
-  self, mem,
-  os::raw::*,
+  self,
+  ffi::c_void,
+  mem,
   panic::{AssertUnwindSafe, UnwindSafe},
   ptr,
   rc::Weak,
   time::Instant,
 };
 
+use objc2_core_foundation::{
+  kCFRunLoopCommonModes, CFAbsoluteTimeGetCurrent, CFIndex, CFRetained, CFRunLoop,
+  CFRunLoopActivity, CFRunLoopObserver, CFRunLoopObserverCallBack, CFRunLoopObserverContext,
+  CFRunLoopTimer,
+};
+
 use crate::platform_impl::platform::{
   app_state::AppState,
   event_loop::{stop_app_on_panic, PanicInfo},
-  ffi,
 };
-
-#[link(name = "CoreFoundation", kind = "framework")]
-extern "C" {
-  pub static kCFRunLoopCommonModes: CFRunLoopMode;
-
-  pub fn CFRunLoopGetMain() -> CFRunLoopRef;
-  pub fn CFRunLoopWakeUp(rl: CFRunLoopRef);
-
-  pub fn CFRunLoopObserverCreate(
-    allocator: CFAllocatorRef,
-    activities: CFOptionFlags,
-    repeats: ffi::Boolean,
-    order: CFIndex,
-    callout: CFRunLoopObserverCallBack,
-    context: *mut CFRunLoopObserverContext,
-  ) -> CFRunLoopObserverRef;
-  pub fn CFRunLoopRemoveObserver(
-    rl: CFRunLoopRef,
-    observer: CFRunLoopObserverRef,
-    mode: CFRunLoopMode,
-  );
-  pub fn CFRunLoopAddObserver(
-    rl: CFRunLoopRef,
-    observer: CFRunLoopObserverRef,
-    mode: CFRunLoopMode,
-  );
-
-  pub fn CFRunLoopTimerCreate(
-    allocator: CFAllocatorRef,
-    fireDate: CFAbsoluteTime,
-    interval: CFTimeInterval,
-    flags: CFOptionFlags,
-    order: CFIndex,
-    callout: CFRunLoopTimerCallBack,
-    context: *mut CFRunLoopTimerContext,
-  ) -> CFRunLoopTimerRef;
-  pub fn CFRunLoopAddTimer(rl: CFRunLoopRef, timer: CFRunLoopTimerRef, mode: CFRunLoopMode);
-  pub fn CFRunLoopTimerSetNextFireDate(timer: CFRunLoopTimerRef, fireDate: CFAbsoluteTime);
-  pub fn CFRunLoopTimerInvalidate(time: CFRunLoopTimerRef);
-
-  pub fn CFRunLoopSourceCreate(
-    allocator: CFAllocatorRef,
-    order: CFIndex,
-    context: *mut CFRunLoopSourceContext,
-  ) -> CFRunLoopSourceRef;
-  pub fn CFRunLoopAddSource(rl: CFRunLoopRef, source: CFRunLoopSourceRef, mode: CFRunLoopMode);
-  #[allow(dead_code)]
-  pub fn CFRunLoopSourceInvalidate(source: CFRunLoopSourceRef);
-  pub fn CFRunLoopSourceSignal(source: CFRunLoopSourceRef);
-
-  pub fn CFAbsoluteTimeGetCurrent() -> CFAbsoluteTime;
-  pub fn CFRelease(cftype: *const c_void);
-}
-
-pub enum CFAllocator {}
-pub type CFAllocatorRef = *mut CFAllocator;
-pub enum CFRunLoop {}
-pub type CFRunLoopRef = *mut CFRunLoop;
-pub type CFRunLoopMode = CFStringRef;
-pub enum CFRunLoopObserver {}
-pub type CFRunLoopObserverRef = *mut CFRunLoopObserver;
-pub enum CFRunLoopTimer {}
-pub type CFRunLoopTimerRef = *mut CFRunLoopTimer;
-pub enum CFRunLoopSource {}
-pub type CFRunLoopSourceRef = *mut CFRunLoopSource;
-pub enum CFString {}
-pub type CFStringRef = *const CFString;
-
-pub type CFHashCode = c_ulong;
-pub type CFIndex = c_long;
-pub type CFOptionFlags = c_ulong;
-pub type CFRunLoopActivity = CFOptionFlags;
-
-pub type CFAbsoluteTime = CFTimeInterval;
-pub type CFTimeInterval = f64;
-
-#[allow(non_upper_case_globals)]
-pub const kCFRunLoopEntry: CFRunLoopActivity = 0;
-#[allow(non_upper_case_globals)]
-pub const kCFRunLoopBeforeWaiting: CFRunLoopActivity = 1 << 5;
-#[allow(non_upper_case_globals)]
-pub const kCFRunLoopAfterWaiting: CFRunLoopActivity = 1 << 6;
-#[allow(non_upper_case_globals)]
-pub const kCFRunLoopExit: CFRunLoopActivity = 1 << 7;
-
-pub type CFRunLoopObserverCallBack = extern "C-unwind" fn(
-  observer: CFRunLoopObserverRef,
-  activity: CFRunLoopActivity,
-  info: *mut c_void,
-);
-pub type CFRunLoopTimerCallBack = extern "C-unwind" fn(timer: CFRunLoopTimerRef, info: *mut c_void);
-
-pub enum CFRunLoopTimerContext {}
-
-/// This mirrors the struct with the same name from Core Foundation.
-/// https://developer.apple.com/documentation/corefoundation/cfrunloopobservercontext?language=objc
-#[allow(non_snake_case)]
-#[repr(C)]
-pub struct CFRunLoopObserverContext {
-  pub version: CFIndex,
-  pub info: *mut c_void,
-  pub retain: Option<extern "C-unwind" fn(info: *const c_void) -> *const c_void>,
-  pub release: Option<extern "C-unwind" fn(info: *const c_void)>,
-  pub copyDescription: Option<extern "C-unwind" fn(info: *const c_void) -> CFStringRef>,
-}
-
-#[allow(non_snake_case)]
-#[repr(C)]
-pub struct CFRunLoopSourceContext {
-  pub version: CFIndex,
-  pub info: *mut c_void,
-  pub retain: Option<extern "C-unwind" fn(*const c_void) -> *const c_void>,
-  pub release: Option<extern "C-unwind" fn(*const c_void)>,
-  pub copyDescription: Option<extern "C-unwind" fn(*const c_void) -> CFStringRef>,
-  pub equal: Option<extern "C-unwind" fn(*const c_void, *const c_void) -> ffi::Boolean>,
-  pub hash: Option<extern "C-unwind" fn(*const c_void) -> CFHashCode>,
-  pub schedule: Option<extern "C-unwind" fn(*mut c_void, CFRunLoopRef, CFRunLoopMode)>,
-  pub cancel: Option<extern "C-unwind" fn(*mut c_void, CFRunLoopRef, CFRunLoopMode)>,
-  pub perform: Option<extern "C-unwind" fn(*mut c_void)>,
-}
 
 unsafe fn control_flow_handler<F>(panic_info: *mut c_void, f: F)
 where
@@ -159,20 +45,18 @@ where
 
 // begin is queued with the highest priority to ensure it is processed before other observers
 extern "C-unwind" fn control_flow_begin_handler(
-  _: CFRunLoopObserverRef,
+  _: *mut CFRunLoopObserver,
   activity: CFRunLoopActivity,
   panic_info: *mut c_void,
 ) {
   unsafe {
     control_flow_handler(panic_info, |panic_info| {
-      #[allow(non_upper_case_globals)]
       match activity {
-        kCFRunLoopAfterWaiting => {
+        CFRunLoopActivity::AfterWaiting => {
           //trace!("Triggered `CFRunLoopAfterWaiting`");
           AppState::wakeup(panic_info);
           //trace!("Completed `CFRunLoopAfterWaiting`");
         }
-        kCFRunLoopEntry => unimplemented!(), // not expected to ever happen
         _ => unreachable!(),
       }
     });
@@ -182,70 +66,64 @@ extern "C-unwind" fn control_flow_begin_handler(
 // end is queued with the lowest priority to ensure it is processed after other observers
 // without that, LoopDestroyed would  get sent after MainEventsCleared
 extern "C-unwind" fn control_flow_end_handler(
-  _: CFRunLoopObserverRef,
+  _: *mut CFRunLoopObserver,
   activity: CFRunLoopActivity,
   panic_info: *mut c_void,
 ) {
   unsafe {
     control_flow_handler(panic_info, |panic_info| {
-      #[allow(non_upper_case_globals)]
       match activity {
-        kCFRunLoopBeforeWaiting => {
+        CFRunLoopActivity::BeforeWaiting => {
           //trace!("Triggered `CFRunLoopBeforeWaiting`");
           AppState::cleared(panic_info);
           //trace!("Completed `CFRunLoopBeforeWaiting`");
         }
-        kCFRunLoopExit => (), //unimplemented!(), // not expected to ever happen
+        CFRunLoopActivity::Exit => (), //unimplemented!(), // not expected to ever happen
         _ => unreachable!(),
       }
     });
   }
 }
 
-struct RunLoop(CFRunLoopRef);
+struct RunLoop(CFRetained<CFRunLoop>);
 
 impl RunLoop {
-  unsafe fn get() -> Self {
-    RunLoop(CFRunLoopGetMain())
+  fn get() -> Self {
+    RunLoop(CFRunLoop::main().unwrap())
   }
 
   unsafe fn add_observer(
     &self,
-    flags: CFOptionFlags,
+    flags: CFRunLoopActivity,
     priority: CFIndex,
     handler: CFRunLoopObserverCallBack,
     context: *mut CFRunLoopObserverContext,
-  ) -> CFRunLoopObserverRef {
-    let observer = CFRunLoopObserverCreate(
-      ptr::null_mut(),
-      flags,
-      ffi::TRUE, // Indicates we want this to run repeatedly
-      priority,  // The lower the value, the sooner this will run
-      handler,
-      context,
-    );
-    CFRunLoopAddObserver(self.0, observer, kCFRunLoopCommonModes);
+  ) -> CFRetained<CFRunLoopObserver> {
+    let observer = CFRunLoopObserver::new(None, flags.0, true, priority, handler, context).unwrap();
+    self.0.add_observer(Some(&observer), kCFRunLoopCommonModes);
     observer
   }
 }
 
 /// Keep CF observers scoped to their event loop, including in embedding hosts
 /// that continue driving the main run loop after Tao has been dropped.
-pub struct ControlFlowObservers([CFRunLoopObserverRef; 2]);
+pub struct ControlFlowObservers([CFRetained<CFRunLoopObserver>; 2]);
 
 impl Drop for ControlFlowObservers {
   fn drop(&mut self) {
-    unsafe {
-      for observer in self.0 {
-        CFRunLoopRemoveObserver(CFRunLoopGetMain(), observer, kCFRunLoopCommonModes);
-        CFRelease(observer as _);
+    let run_loop = RunLoop::get();
+    for observer in &self.0 {
+      unsafe {
+        run_loop
+          .0
+          .remove_observer(Some(observer), kCFRunLoopCommonModes);
       }
     }
   }
 }
 
 pub fn setup_control_flow_observers(panic_info: Weak<PanicInfo>) -> ControlFlowObservers {
-  extern "C-unwind" fn retain(info: *const c_void) -> *const c_void {
+  unsafe extern "C-unwind" fn retain(info: *const c_void) -> *const c_void {
     unsafe {
       let original = Weak::from_raw(info as *const PanicInfo);
       let retained = Weak::into_raw(original.clone());
@@ -254,7 +132,7 @@ pub fn setup_control_flow_observers(panic_info: Weak<PanicInfo>) -> ControlFlowO
     }
   }
 
-  extern "C-unwind" fn release(info: *const c_void) {
+  unsafe extern "C-unwind" fn release(info: *const c_void) {
     unsafe { drop(Weak::from_raw(info as *const PanicInfo)) }
   }
 
@@ -268,15 +146,15 @@ pub fn setup_control_flow_observers(panic_info: Weak<PanicInfo>) -> ControlFlowO
     };
     let run_loop = RunLoop::get();
     let begin = run_loop.add_observer(
-      kCFRunLoopEntry | kCFRunLoopAfterWaiting,
+      CFRunLoopActivity::AfterWaiting,
       CFIndex::MIN,
-      control_flow_begin_handler,
+      Some(control_flow_begin_handler),
       &mut context as *mut _,
     );
     let end = run_loop.add_observer(
-      kCFRunLoopExit | kCFRunLoopBeforeWaiting,
+      CFRunLoopActivity::Exit | CFRunLoopActivity::BeforeWaiting,
       CFIndex::MAX,
-      control_flow_end_handler,
+      Some(control_flow_end_handler),
       &mut context as *mut _,
     );
     // Each observer retained its own weak reference. Release the temporary
@@ -287,35 +165,35 @@ pub fn setup_control_flow_observers(panic_info: Weak<PanicInfo>) -> ControlFlowO
 }
 
 pub struct EventLoopWaker {
-  timer: CFRunLoopTimerRef,
+  timer: CFRetained<CFRunLoopTimer>,
 }
 
 impl Drop for EventLoopWaker {
   fn drop(&mut self) {
-    unsafe {
-      CFRunLoopTimerInvalidate(self.timer);
-      CFRelease(self.timer as _);
-    }
+    self.timer.invalidate();
   }
 }
 
 impl Default for EventLoopWaker {
   fn default() -> EventLoopWaker {
-    extern "C-unwind" fn wakeup_main_loop(_timer: CFRunLoopTimerRef, _info: *mut c_void) {}
+    extern "C-unwind" fn wakeup_main_loop(_timer: *mut CFRunLoopTimer, _info: *mut c_void) {}
     unsafe {
       // Create a timer with a 0.1µs interval (1ns does not work) to mimic polling.
       // It is initially setup with a first fire time really far into the
       // future, but that gets changed to fire immediately in did_finish_launching
-      let timer = CFRunLoopTimerCreate(
-        ptr::null_mut(),
+      let timer = CFRunLoopTimer::new(
+        None,
         f64::MAX,
         0.000_000_1,
         0,
         0,
-        wakeup_main_loop,
+        Some(wakeup_main_loop),
         ptr::null_mut(),
-      );
-      CFRunLoopAddTimer(CFRunLoopGetMain(), timer, kCFRunLoopCommonModes);
+      )
+      .unwrap();
+      CFRunLoop::main()
+        .unwrap()
+        .add_timer(Some(&timer), kCFRunLoopCommonModes);
       EventLoopWaker { timer }
     }
   }
@@ -323,11 +201,11 @@ impl Default for EventLoopWaker {
 
 impl EventLoopWaker {
   pub fn stop(&mut self) {
-    unsafe { CFRunLoopTimerSetNextFireDate(self.timer, f64::MAX) }
+    self.timer.set_next_fire_date(f64::MAX);
   }
 
   pub fn start(&mut self) {
-    unsafe { CFRunLoopTimerSetNextFireDate(self.timer, f64::MIN) }
+    self.timer.set_next_fire_date(f64::MIN);
   }
 
   pub fn start_at(&mut self, instant: Instant) {
@@ -335,12 +213,10 @@ impl EventLoopWaker {
     if now >= instant {
       self.start();
     } else {
-      unsafe {
-        let current = CFAbsoluteTimeGetCurrent();
-        let duration = instant - now;
-        let fsecs = duration.subsec_nanos() as f64 / 1_000_000_000.0 + duration.as_secs() as f64;
-        CFRunLoopTimerSetNextFireDate(self.timer, current + fsecs)
-      }
+      let current = CFAbsoluteTimeGetCurrent();
+      let duration = instant - now;
+      let fsecs = duration.subsec_nanos() as f64 / 1_000_000_000.0 + duration.as_secs() as f64;
+      self.timer.set_next_fire_date(current + fsecs);
     }
   }
 }

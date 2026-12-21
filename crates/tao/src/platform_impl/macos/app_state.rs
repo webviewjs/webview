@@ -11,14 +11,14 @@ use std::{
   rc::{Rc, Weak},
   sync::{
     atomic::{AtomicBool, Ordering},
-    Mutex, MutexGuard,
+    LazyLock, Mutex, MutexGuard,
   },
   time::{Duration, Instant},
 };
 
 use objc2_app_kit::{NSApp, NSApplication, NSApplicationActivationPolicy, NSWindow};
+use objc2_core_foundation::CFRunLoop;
 use objc2_foundation::{MainThreadMarker, NSAutoreleasePool, NSSize};
-use std::sync::LazyLock;
 
 use crate::{
   dpi::LogicalSize,
@@ -31,7 +31,7 @@ use crate::{
       app_delegate::AppDelegate,
       event::{EventProxy, EventWrapper},
       event_loop::{post_dummy_event, PanicInfo},
-      observer::{CFRunLoopGetMain, CFRunLoopWakeUp, EventLoopWaker},
+      observer::EventLoopWaker,
       util::{self, Never},
       window::get_window_id,
     },
@@ -520,10 +520,7 @@ impl AppState {
     if !pending_redraw.contains(&window_id) {
       pending_redraw.push(window_id);
     }
-    unsafe {
-      let rl = CFRunLoopGetMain();
-      CFRunLoopWakeUp(rl);
-    }
+    CFRunLoop::main().unwrap().wake_up();
   }
 
   pub fn handle_redraw(window_id: WindowId) {
@@ -583,7 +580,7 @@ impl AppState {
     let should_exit = HANDLER.should_exit();
     let should_stop_before_wait = if HANDLER.skip_before_wait_once.swap(false, Ordering::AcqRel) {
       // Avoid sleeping even when the callback selected ControlFlow::Wait.
-      unsafe { CFRunLoopWakeUp(CFRunLoopGetMain()) };
+      CFRunLoop::main().unwrap().wake_up();
       false
     } else {
       HANDLER.take_stop_before_wait()
@@ -632,7 +629,7 @@ unsafe fn window_activation_hack(ns_app: &NSApplication) {
   // TODO: Proper ordering of the windows
   let ns_windows = ns_app.windows();
   for ns_window in ns_windows {
-    // And call `makeKeyAndOrderFront` if it was called on the window in `UnownedWindow::new`
+    // And call `makeKeyAndOrderFront` if it was called on the window in `WindowDelegate::new`
     // This way we preserve the user's desired initial visiblity status
     // TODO: Also filter on the type/"level" of the window, and maybe other things?
     if ns_window.isVisible() {
